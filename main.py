@@ -86,7 +86,7 @@ def delete_task(task_id: int):
         if task["id"] == task_id:
             tasks_db.pop(index)
             return
-            
+          
     raise HTTPException(
         status_code=status.HTTP_404_NOT_FOUND,
         detail=f"Task {task_id} not found"
