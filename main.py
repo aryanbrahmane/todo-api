@@ -1,34 +1,89 @@
+"""
+Week 2 Assignment A1
+Full In-Memory CRUD API with FastAPI
+"""
+
 from typing import Optional
-from fastapi import FastAPI, HTTPException, status
+from fastapi import FastAPI, HTTPException, status, Query
 from pydantic import BaseModel, Field
 
-app = FastAPI(title="Task API", version="1.0")
+app = FastAPI(
+    title="Task Management API",
+    description="A lightweight in-memory CRUD REST API for task management.",
+    version="1.0.0"
+)
 
+# Models
 class TaskCreate(BaseModel):
-    title: str = Field(..., description="Task title (cannot be empty)")
+    title: str = Field(..., description="The title of the task. Cannot be empty or whitespace.")
 
+class TaskUpdate(BaseModel):
+    title: Optional[str] = Field(None, description="Updated title for the task.")
+    done: Optional[bool] = Field(None, description="Completion status of the task.")
+
+# Initial Dataset
 INITIAL_TASKS = [
     {"id": 1, "title": "Buy groceries", "done": False},
     {"id": 2, "title": "Complete Backend Assignment", "done": True},
-    {"id": 3, "title": "EElectricity bill", "done": False},
+    {"id": 3, "title": "Review pull requests", "done": False},
 ]
 
 tasks_db = [task.copy() for task in INITIAL_TASKS]
 
-@app.get("/")
+# Routes
+@app.get("/", summary="Root Endpoint", tags=["Meta"])
 def get_root():
-    return {"name": "Task API", "version": "1.0", "endpoints": ["/tasks"]}
+    """Returns basic metadata and endpoint list."""
+    return {
+        "name": "Task API",
+        "version": "1.0.0",
+        "endpoints": ["/tasks", "/health", "/stats", "/reset"]
+    }
 
-@app.get("/health")
+@app.get("/health", summary="Health Check", tags=["Meta"])
 def get_health():
+    """Returns the operational status of the service."""
     return {"status": "ok"}
 
-@app.get("/tasks")
-def get_tasks():
-    return tasks_db
+@app.get("/stats", summary="Get Task Statistics", tags=["Analytics"])
+def get_stats():
+    """Computes total, completed, and open task counts dynamically."""
+    total = len(tasks_db)
+    completed = sum(1 for t in tasks_db if t["done"])
+    open_tasks = total - completed
+    return {
+        "total": total,
+        "done": completed,
+        "open": open_tasks
+    }
 
-@app.get("/tasks/{task_id}")
+@app.post("/reset", summary="Reset Database to Default State", tags=["Admin"])
+def reset_tasks():
+    """Restores initial example dataset (Useful for test automated flows)."""
+    global tasks_db
+    tasks_db = [task.copy() for task in INITIAL_TASKS]
+    return {"message": "Database reset successfully", "count": len(tasks_db)}
+
+@app.get("/tasks", summary="List & Filter Tasks", tags=["Tasks"])
+def get_tasks(
+    done: Optional[bool] = Query(None, description="Filter by completion status"),
+    search: Optional[str] = Query(None, description="Case-insensitive search by title substring")
+):
+    """Retrieves tasks with optional query filters."""
+    result = tasks_db
+    
+    if done is not None:
+        result = [t for t in result if t["done"] == done]
+        
+    if search:
+        search_lower = search.lower()
+        result = [t for t in result if search_lower in t["title"].lower()]
+        
+    return result
+
+@app.get("/tasks/{task_id}", summary="Get Single Task", tags=["Tasks"])
 def get_task(task_id: int):
+    """Fetches task details by ID."""
     for task in tasks_db:
         if task["id"] == task_id:
             return task
@@ -37,8 +92,9 @@ def get_task(task_id: int):
         detail=f"Task {task_id} not found"
     )
 
-@app.post("/tasks", status_code=status.HTTP_201_CREATED, summary="Create a new task")
+@app.post("/tasks", status_code=status.HTTP_201_CREATED, summary="Create Task", tags=["Tasks"])
 def create_task(task_in: TaskCreate):
+    """Creates a new task after verifying input validity."""
     clean_title = task_in.title.strip()
     if not clean_title:
         raise HTTPException(
@@ -55,12 +111,9 @@ def create_task(task_in: TaskCreate):
     tasks_db.append(new_task)
     return new_task
 
-class TaskUpdate(BaseModel):
-    title: Optional[str] = None
-    done: Optional[bool] = None
-
-@app.put("/tasks/{task_id}", summary="Update a task")
+@app.put("/tasks/{task_id}", summary="Update Task", tags=["Tasks"])
 def update_task(task_id: int, task_in: TaskUpdate):
+    """Updates existing task fields."""
     for task in tasks_db:
         if task["id"] == task_id:
             if task_in.title is not None:
@@ -80,13 +133,14 @@ def update_task(task_id: int, task_in: TaskUpdate):
         detail=f"Task {task_id} not found"
     )
 
-@app.delete("/tasks/{task_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete a task")
+@app.delete("/tasks/{task_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete Task", tags=["Tasks"])
 def delete_task(task_id: int):
+    """Deletes a task by ID."""
     for index, task in enumerate(tasks_db):
         if task["id"] == task_id:
             tasks_db.pop(index)
             return
-          
+            
     raise HTTPException(
         status_code=status.HTTP_404_NOT_FOUND,
         detail=f"Task {task_id} not found"
