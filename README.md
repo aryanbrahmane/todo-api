@@ -84,9 +84,7 @@ SELECT * FROM tasks WHERE done = 1;
 **What it returned:** It returned `[(2, 'Complete Backend Assignment', 1)]`, showing only the completed task row directly from disk—and running `UPDATE tasks SET done = 1;` followed by `GET /tasks` reflected the change immediately without restarting the server because both read the same `tasks.db` file.
 
 ### DB Browser for SQLite Screenshot
-> **Action required before final submission:** Open `tasks.db` in **DB Browser for SQLite**, take a screenshot of the `tasks` table rows, save it as `db-browser.png` in the repo root, and replace the placeholder below:
->
-> `![DB Browser tasks.db](db-browser.png)`
+![DB Browser tasks.db](db-browser.png)
 
 ---
 
