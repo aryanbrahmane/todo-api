@@ -105,6 +105,17 @@ SELECT * FROM tasks WHERE done = 1;
 **What happened when restarting the server in A1?**
 All created and modified tasks disappeared, reverting back to the initial 3 pre-filled items because data lived strictly in volatile RAM. Moving storage to SQLite (`tasks.db`) in A2 solved this so tasks now survive restarts.
 
+### A2 AI Rematch (AI vs Me — SQLite Migration)
+Quarantined AI implementations live in [`ai-version/main_ai_sqlite.py`](ai-version/main_ai_sqlite.py) (v1) and [`ai-version/main_ai_sqlite_v2.py`](ai-version/main_ai_sqlite_v2.py) (v2), while the hand-built submission in [`main.py`](main.py) and [`database.py`](database.py) remains untouched.
+
+- **Initial Prompt Used (v1):**
+  > "Migrate my FastAPI in-memory task CRUD API to Python sqlite3 using tasks.db. Create a tasks table (id, title, done) if missing, seed 3 example tasks only when the table is empty, keep GET /tasks, GET /tasks/{id}, POST /tasks, PUT /tasks/{id}, and DELETE /tasks/{id} working with parameterized SQL queries, and return 400 on empty title and 404 when a task ID is not found."
+- **Concrete Findings (`git diff --no-index database.py ai-version/main_ai_sqlite.py` & live checks):**
+  1. **What AI did better:** Kept v1 concise in a single file with clean parameterized `?` placeholders on every SQL query and proper boolean conversion (`bool(r["done"])`).
+  2. **What AI got wrong or quietly ignored:** Sending `{}` to `POST /tasks` returned `422` instead of `400` (default Pydantic behavior without a `RequestValidationError` handler), sending `{}` to `PUT /tasks/1` returned `200` instead of `400`, and `setup_db()` ran at import time with manual `conn.close()` calls that leak connections if an exception is raised before `close()`.
+  3. **What the prompt forgot to specify (and AI silently decided):** The prompt didn't name A1's `/stats`, `/reset`, `?done=`, `?search=` filters, or `lifespan` startup, so the AI omitted `/stats` (`404 Not Found`) and query filtering completely and put routes + storage together in one file instead of separating [`database.py`](database.py).
+- **Rematch (v2):** After updating the prompt to specify FastAPI `lifespan`, context-managed connection closing/rollback, a `RequestValidationError` -> `400` handler, `/stats`, and `?done=`/`?search=` filters, v2 returned `400` on invalid bodies (`POST {}`, `PUT {}`) and `200` on `GET /stats` cleanly.
+
 ### A1 AI Rematch (In-Memory)
 - **Prompt Used:**
   > "Write a single-file Python FastAPI server implementing a task CRUD API on an in-memory list. The API must have: GET / returning API name/version, GET /health returning status ok, GET /tasks listing all tasks with optional query params done (bool) and search (str), GET /tasks/{id} returning 404 with JSON if missing, POST /tasks taking {title: str}, validating non-empty string, returning status 201 with created task, PUT /tasks/{id} updating title or done, DELETE /tasks/{id} returning status 204. Use proper HTTP status codes throughout. Include auto-generated Swagger UI."
