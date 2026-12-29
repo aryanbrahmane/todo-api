@@ -5,12 +5,21 @@ Database-Backed CRUD API with FastAPI & SQLite
 
 from contextlib import asynccontextmanager
 from typing import Optional
-from fastapi import FastAPI, HTTPException, Request, status, Query
+from fastapi import FastAPI, HTTPException, Request, Response, status, Query
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from database import create_task as db_create_task, get_task_by_id, init_db, list_tasks
+from database import (
+    create_task as db_create_task,
+    delete_task as db_delete_task,
+    get_stats as db_get_stats,
+    get_task_by_id,
+    init_db,
+    list_tasks,
+    reset_tasks as db_reset_tasks,
+    update_task as db_update_task,
+)
 
 
 @asynccontextmanager
@@ -44,15 +53,6 @@ class TaskUpdate(BaseModel):
     title: Optional[str] = Field(None, description="Updated title for the task.")
     done: Optional[bool] = Field(None, description="Completion status of the task.")
 
-# Initial Dataset
-INITIAL_TASKS = [
-    {"id": 1, "title": "Buy groceries", "done": False},
-    {"id": 2, "title": "Complete Backend Assignment", "done": True},
-    {"id": 3, "title": "Review pull requests", "done": False},
-]
-
-tasks_db = [task.copy() for task in INITIAL_TASKS]
-
 # Routes
 @app.get("/", summary="Root Endpoint", tags=["Meta"])
 def get_root():
@@ -70,22 +70,14 @@ def get_health():
 
 @app.get("/stats", summary="Get Task Statistics", tags=["Analytics"])
 def get_stats():
-    """Computes total, completed, and open task counts dynamically."""
-    total = len(tasks_db)
-    completed = sum(1 for t in tasks_db if t["done"])
-    open_tasks = total - completed
-    return {
-        "total": total,
-        "done": completed,
-        "open": open_tasks
-    }
+    """Computes total, completed, and open task counts dynamically in SQLite."""
+    return db_get_stats()
 
 @app.post("/reset", summary="Reset Database to Default State", tags=["Admin"])
 def reset_tasks():
-    """Restores initial example dataset (Useful for test automated flows)."""
-    global tasks_db
-    tasks_db = [task.copy() for task in INITIAL_TASKS]
-    return {"message": "Database reset successfully", "count": len(tasks_db)}
+    """Restores initial example dataset in SQLite (Useful for test automated flows)."""
+    count = db_reset_tasks()
+    return {"message": "Database reset successfully", "count": count}
 
 @app.get("/tasks", summary="List & Filter Tasks", tags=["Tasks"])
 def get_tasks(
@@ -120,35 +112,36 @@ def create_task(task_in: TaskCreate):
 
 @app.put("/tasks/{task_id}", summary="Update Task", tags=["Tasks"])
 def update_task(task_id: int, task_in: TaskUpdate):
-    """Updates existing task fields."""
-    for task in tasks_db:
-        if task["id"] == task_id:
-            if task_in.title is not None:
-                clean_title = task_in.title.strip()
-                if not clean_title:
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail="Title cannot be empty"
-                    )
-                task["title"] = clean_title
-            if task_in.done is not None:
-                task["done"] = task_in.done
-            return task
-            
-    raise HTTPException(
-        status_code=status.HTTP_404_NOT_FOUND,
-        detail=f"Task {task_id} not found"
-    )
+    """Updates existing task fields in SQLite."""
+    if task_in.title is None and task_in.done is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="At least one field ('title' or 'done') must be provided"
+        )
+
+    clean_title: Optional[str] = None
+    if task_in.title is not None:
+        clean_title = task_in.title.strip()
+        if not clean_title:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Title cannot be empty"
+            )
+
+    updated = db_update_task(task_id, title=clean_title, done=task_in.done)
+    if updated is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Task {task_id} not found"
+        )
+    return updated
 
 @app.delete("/tasks/{task_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete Task", tags=["Tasks"])
 def delete_task(task_id: int):
-    """Deletes a task by ID."""
-    for index, task in enumerate(tasks_db):
-        if task["id"] == task_id:
-            tasks_db.pop(index)
-            return
-            
-    raise HTTPException(
-        status_code=status.HTTP_404_NOT_FOUND,
-        detail=f"Task {task_id} not found"
-    )
+    """Deletes a task by ID from SQLite."""
+    if not db_delete_task(task_id):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Task {task_id} not found"
+        )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

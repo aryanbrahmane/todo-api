@@ -111,3 +111,65 @@ def create_task(title: str) -> Dict[str, object]:
             (new_id,),
         ).fetchone()
     return _row_to_task(row)
+
+
+def update_task(
+    task_id: int,
+    title: Optional[str] = None,
+    done: Optional[bool] = None,
+) -> Optional[Dict[str, object]]:
+    """Updates an existing task in SQLite and returns it, or None if not found."""
+    with get_connection() as conn:
+        existing = conn.execute(
+            "SELECT id, title, done FROM tasks WHERE id = ?",
+            (task_id,),
+        ).fetchone()
+        if existing is None:
+            return None
+
+        new_title = title if title is not None else existing["title"]
+        new_done = int(done) if done is not None else existing["done"]
+
+        conn.execute(
+            "UPDATE tasks SET title = ?, done = ? WHERE id = ?",
+            (new_title, new_done, task_id),
+        )
+        updated = conn.execute(
+            "SELECT id, title, done FROM tasks WHERE id = ?",
+            (task_id,),
+        ).fetchone()
+    return _row_to_task(updated)
+
+
+def delete_task(task_id: int) -> bool:
+    """Deletes a task by ID; returns True if a row was deleted."""
+    with get_connection() as conn:
+        cursor = conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
+    return cursor.rowcount > 0
+
+
+def get_stats() -> Dict[str, int]:
+    """Computes total, completed, and open task counts in SQL."""
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS total, COALESCE(SUM(done), 0) AS completed FROM tasks"
+        ).fetchone()
+    total = int(row["total"])
+    completed = int(row["completed"])
+    return {
+        "total": total,
+        "done": completed,
+        "open": total - completed,
+    }
+
+
+def reset_tasks() -> int:
+    """Resets the tasks table to the initial 3 seeded tasks in one transaction."""
+    with get_connection() as conn:
+        conn.execute("DELETE FROM tasks")
+        conn.execute("DELETE FROM sqlite_sequence WHERE name = 'tasks'")
+        conn.executemany(
+            "INSERT INTO tasks (title, done) VALUES (?, ?)",
+            [(t["title"], int(bool(t["done"]))) for t in INITIAL_TASKS],
+        )
+    return len(INITIAL_TASKS)
