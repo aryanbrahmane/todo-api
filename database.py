@@ -96,3 +96,18 @@ def get_task_by_id(task_id: int) -> Optional[Dict[str, object]]:
             (task_id,),
         ).fetchone()
     return _row_to_task(row) if row else None
+
+
+def create_task(title: str) -> Dict[str, object]:
+    """Inserts a new task into SQLite and returns the created record."""
+    with get_connection() as conn:
+        cursor = conn.execute(
+            "INSERT INTO tasks (title, done) VALUES (?, ?)",
+            (title, 0),
+        )
+        new_id = cursor.lastrowid
+        row = conn.execute(
+            "SELECT id, title, done FROM tasks WHERE id = ?",
+            (new_id,),
+        ).fetchone()
+    return _row_to_task(row)

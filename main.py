@@ -5,10 +5,12 @@ Database-Backed CRUD API with FastAPI & SQLite
 
 from contextlib import asynccontextmanager
 from typing import Optional
-from fastapi import FastAPI, HTTPException, status, Query
+from fastapi import FastAPI, HTTPException, Request, status, Query
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from database import get_task_by_id, init_db, list_tasks
+from database import create_task as db_create_task, get_task_by_id, init_db, list_tasks
 
 
 @asynccontextmanager
@@ -24,6 +26,15 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan,
 )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(_request: Request, exc: RequestValidationError):
+    """Returns 400 Bad Request for invalid or missing request body fields."""
+    return JSONResponse(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        content={"detail": "Invalid request body", "errors": exc.errors()},
+    )
 
 # Models
 class TaskCreate(BaseModel):
@@ -97,22 +108,15 @@ def get_task(task_id: int):
 
 @app.post("/tasks", status_code=status.HTTP_201_CREATED, summary="Create Task", tags=["Tasks"])
 def create_task(task_in: TaskCreate):
-    """Creates a new task after verifying input validity."""
+    """Creates a new task in SQLite after verifying input validity."""
     clean_title = task_in.title.strip()
     if not clean_title:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Title is required and cannot be empty"
         )
-    
-    new_id = max([t["id"] for t in tasks_db], default=0) + 1
-    new_task = {
-        "id": new_id,
-        "title": clean_title,
-        "done": False
-    }
-    tasks_db.append(new_task)
-    return new_task
+
+    return db_create_task(clean_title)
 
 @app.put("/tasks/{task_id}", summary="Update Task", tags=["Tasks"])
 def update_task(task_id: int, task_in: TaskUpdate):
