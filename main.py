@@ -82,10 +82,16 @@ def reset_tasks():
 @app.get("/tasks", summary="List & Filter Tasks", tags=["Tasks"])
 def get_tasks(
     done: Optional[bool] = Query(None, description="Filter by completion status"),
-    search: Optional[str] = Query(None, description="Case-insensitive search by title substring")
+    search: Optional[str] = Query(None, description="Case-insensitive search by title substring"),
+    sort: Optional[str] = Query(None, description="Optional sort order: 'id' (default) or 'title'")
 ):
-    """Retrieves tasks with optional query filters from SQLite."""
-    return list_tasks(done=done, search=search)
+    """Retrieves tasks with optional query filters and sorting from SQLite."""
+    if sort is not None and sort not in {"id", "title"}:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid sort parameter. Allowed values: 'id', 'title'"
+        )
+    return list_tasks(done=done, search=search, sort=sort)
 
 @app.get("/tasks/{task_id}", summary="Get Single Task", tags=["Tasks"])
 def get_task(task_id: int):
