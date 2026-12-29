@@ -1,16 +1,28 @@
 """
-Week 2 Assignment A1
-Full In-Memory CRUD API with FastAPI
+Week 3 Assignment A2
+Database-Backed CRUD API with FastAPI & SQLite
 """
 
+from contextlib import asynccontextmanager
 from typing import Optional
 from fastapi import FastAPI, HTTPException, status, Query
 from pydantic import BaseModel, Field
 
+from database import init_db
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Initializes SQLite schema and initial seed data on startup."""
+    init_db()
+    yield
+
+
 app = FastAPI(
     title="Task Management API",
-    description="A lightweight in-memory CRUD REST API for task management.",
-    version="1.0.0"
+    description="A lightweight SQLite-backed CRUD REST API for task management.",
+    version="1.0.0",
+    lifespan=lifespan,
 )
 
 # Models
