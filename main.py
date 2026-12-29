@@ -8,7 +8,7 @@ from typing import Optional
 from fastapi import FastAPI, HTTPException, status, Query
 from pydantic import BaseModel, Field
 
-from database import init_db
+from database import get_task_by_id, init_db, list_tasks
 
 
 @asynccontextmanager
@@ -81,24 +81,15 @@ def get_tasks(
     done: Optional[bool] = Query(None, description="Filter by completion status"),
     search: Optional[str] = Query(None, description="Case-insensitive search by title substring")
 ):
-    """Retrieves tasks with optional query filters."""
-    result = tasks_db
-    
-    if done is not None:
-        result = [t for t in result if t["done"] == done]
-        
-    if search:
-        search_lower = search.lower()
-        result = [t for t in result if search_lower in t["title"].lower()]
-        
-    return result
+    """Retrieves tasks with optional query filters from SQLite."""
+    return list_tasks(done=done, search=search)
 
 @app.get("/tasks/{task_id}", summary="Get Single Task", tags=["Tasks"])
 def get_task(task_id: int):
-    """Fetches task details by ID."""
-    for task in tasks_db:
-        if task["id"] == task_id:
-            return task
+    """Fetches task details by ID from SQLite."""
+    task = get_task_by_id(task_id)
+    if task is not None:
+        return task
     raise HTTPException(
         status_code=status.HTTP_404_NOT_FOUND,
         detail=f"Task {task_id} not found"

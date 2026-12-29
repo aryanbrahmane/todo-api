@@ -5,7 +5,7 @@ SQLite storage layer for the Task Management API (Week 3 Assignment A2).
 import os
 import sqlite3
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parent / "tasks.db"
 
@@ -29,6 +29,20 @@ def get_connection() -> sqlite3.Connection:
     return conn
 
 
+def _row_to_task(row: sqlite3.Row) -> Dict[str, object]:
+    """Converts a SQLite Row into an API-compatible task dictionary."""
+    return {
+        "id": row["id"],
+        "title": row["title"],
+        "done": bool(row["done"]),
+    }
+
+
+def _escape_like(term: str) -> str:
+    """Escapes SQL LIKE wildcard characters so user input is matched literally."""
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def init_db() -> None:
     """Creates the tasks table if missing and seeds initial tasks once."""
     with get_connection() as conn:
@@ -48,3 +62,37 @@ def init_db() -> None:
                 "INSERT INTO tasks (title, done) VALUES (?, ?)",
                 [(t["title"], int(bool(t["done"]))) for t in INITIAL_TASKS],
             )
+
+
+def list_tasks(done: Optional[bool] = None, search: Optional[str] = None) -> List[Dict[str, object]]:
+    """Fetches tasks from SQLite with optional completion status and title search filters."""
+    query = "SELECT id, title, done FROM tasks"
+    clauses: List[str] = []
+    params: List[object] = []
+
+    if done is not None:
+        clauses.append("done = ?")
+        params.append(int(done))
+
+    if search:
+        clauses.append("LOWER(title) LIKE LOWER(?) ESCAPE '\\'")
+        params.append(f"%{_escape_like(search)}%")
+
+    if clauses:
+        query += " WHERE " + " AND ".join(clauses)
+
+    query += " ORDER BY id ASC"
+
+    with get_connection() as conn:
+        rows = conn.execute(query, params).fetchall()
+    return [_row_to_task(row) for row in rows]
+
+
+def get_task_by_id(task_id: int) -> Optional[Dict[str, object]]:
+    """Fetches a single task by primary key using a parameterized query."""
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT id, title, done FROM tasks WHERE id = ?",
+            (task_id,),
+        ).fetchone()
+    return _row_to_task(row) if row else None
