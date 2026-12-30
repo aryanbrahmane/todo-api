@@ -114,6 +114,20 @@ docker compose exec db psql -U postgres -d tasks -c "\dt" -c "SELECT * FROM task
 
 ---
 
+## A3 AI Rematch (AI vs Me — Containerized PostgreSQL)
+
+Quarantined AI-generated stack files live in [`ai-version/`](ai-version/) (`main_ai_postgres.py`, `Dockerfile.ai`, `compose.ai.yaml`, and v2 rematch `main_ai_postgres_v2.py` + `compose.ai.v2.yaml`), while the hand-built stack ([`main.py`](main.py), [`database.py`](database.py), [`Dockerfile`](Dockerfile), [`compose.yaml`](compose.yaml)) stays untouched.
+
+- **Initial Prompt Used (v1):**
+  > "Containerize my FastAPI task CRUD API with PostgreSQL using psycopg and Docker Compose. Read DATABASE_URL from .env, create the tasks table (id, title, done) if missing, seed 3 tasks only if the table is empty, implement GET /tasks, GET /tasks/{id}, POST /tasks, PUT /tasks/{id}, and DELETE /tasks/{id} using parameterized queries, return 400 on empty title and 404 on unknown id, and store Postgres data in a named volume."
+- **Concrete Findings (`git diff --no-index` against [`compose.yaml`](compose.yaml), [`Dockerfile`](Dockerfile), and [`database.py`](database.py)):**
+  1. **What AI did better:** Kept `ai-version/main_ai_postgres.py` compact (~105 lines) with `RETURNING id, title, done` on inserts/updates and parameterized `%s` queries throughout.
+  2. **What AI got wrong or quietly ignored:** `ai-version/compose.ai.yaml` hardcoded `POSTGRES_PASSWORD: dev` and `DATABASE_URL` instead of reading from `.env`, used `depends_on: [db]` without a `pg_isready` healthcheck (causing `init_db()` at import time to crash when Postgres boots slowly), and `ai-version/Dockerfile.ai` ran as `root` in a single-stage image.
+  3. **What the prompt forgot to specify (and AI silently decided):** The prompt didn't specify FastAPI `lifespan`, `RequestValidationError` -> `400` handling, `/health` (`SELECT 1`), `/stats`, `?done=`/`?search=` filters, or separating storage into [`database.py`](database.py), so AI returned `422` on `{}` payloads and omitted `/health`, `/stats`, and query filtering.
+- **Rematch (v2):** Updating the prompt to specify `.env` variable interpolation, `pg_isready` `service_healthy` dependency, `lifespan` + retry loop, `RequestValidationError` -> `400`, `/health` `SELECT 1`, and `/stats` produced [`ai-version/compose.ai.v2.yaml`](ai-version/compose.ai.v2.yaml) and [`ai-version/main_ai_postgres_v2.py`](ai-version/main_ai_postgres_v2.py) matching the hand-built stack's resilience.
+
+---
+
 ## Previous Assignment History (A1 & A2)
 
 ### A2 Persistence & DB Browser Screenshot
