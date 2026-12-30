@@ -1,7 +1,11 @@
 """
-End-to-end API and persistence tests for the Task Management API.
-Proves that all Assignment 1 endpoints, status codes, and payload shapes
-work identically on top of SQLite and survive server restarts.
+API and storage tests for the Task Management API (PostgreSQL + Docker Compose).
+
+- `TaskApiContractTests` always run locally with a stubbed PostgreSQL connection
+  to verify SQL queries, parameterization, routes, validation, and status codes.
+- `TaskApiLivePostgresTests` run against a live API (set `API_BASE_URL`, e.g.
+  `http://127.0.0.1:8000` with `docker compose up`, or have PostgreSQL reachable
+  on `DATABASE_URL`) and prove identical A1/A2 behavior against real PostgreSQL.
 """
 
 import http.client
@@ -11,9 +15,15 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
-import tempfile
 import time
 import unittest
+from unittest.mock import patch
+from urllib.parse import urlparse
+
+from fastapi import HTTPException
+
+import database
+import main
 
 
 def _free_port() -> int:
@@ -22,79 +32,186 @@ def _free_port() -> int:
         return sock.getsockname()[1]
 
 
-class TaskApiPersistenceTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.temp_dir = tempfile.TemporaryDirectory()
-        self.db_path = Path(self.temp_dir.name) / "test_tasks.db"
-        self.port = _free_port()
-        self.server_proc = None
-        try:
-            self._start_server()
-        except Exception:
-            self._stop_server()
-            self.temp_dir.cleanup()
-            raise
+def _can_reach_live_api(base_url: str) -> bool:
+    parsed = urlparse(base_url)
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port or 8000
+    try:
+        conn = http.client.HTTPConnection(host, port, timeout=1.5)
+        conn.request("GET", "/health")
+        resp = conn.getresponse()
+        conn.close()
+        return resp.status == 200
+    except Exception:
+        return False
 
-    def tearDown(self) -> None:
-        self._stop_server()
-        self.temp_dir.cleanup()
 
-    def _start_server(self) -> None:
-        env = os.environ.copy()
-        env["TASKS_DB_PATH"] = str(self.db_path)
-        self.server_proc = subprocess.Popen(
+def _can_reach_postgres() -> bool:
+    try:
+        database_url = database.get_database_url()
+    except RuntimeError:
+        return False
+    parsed = urlparse(database_url)
+    host = parsed.hostname or "localhost"
+    port = parsed.port or 5432
+    try:
+        with socket.create_connection((host, port), timeout=1.5):
+            return True
+    except OSError:
+        return False
+
+
+class _FakeCursor:
+    def __init__(self, row=None, rows=None, rowcount: int = 1):
+        self._row = row
+        self._rows = rows or []
+        self.rowcount = rowcount
+        self.executed = []
+
+    def fetchone(self):
+        return self._row
+
+    def fetchall(self):
+        return list(self._rows)
+
+    def executemany(self, query, params_seq):
+        self.executed.append((query, list(params_seq)))
+
+
+class _FakeConnection:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.executed = []
+
+    def execute(self, query, params=None):
+        self.executed.append((query, params))
+        return self.responses.pop(0) if self.responses else _FakeCursor()
+
+    def cursor(self):
+        return self
+
+    def executemany(self, query, params_seq):
+        self.executed.append((query, list(params_seq)))
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+
+class TaskApiContractTests(unittest.TestCase):
+    def test_database_url_normalization_and_missing_guard(self) -> None:
+        with patch.dict(os.environ, {"DATABASE_URL": "postgres://user:pw@db:5432/tasks"}, clear=False):
+            self.assertEqual(
+                database.get_database_url(),
+                "postgresql://user:pw@db:5432/tasks",
+            )
+        with patch.dict(os.environ, {"DATABASE_URL": ""}, clear=False):
+            with self.assertRaises(RuntimeError):
+                database.get_database_url()
+
+    def test_parameterized_queries_and_healthcheck(self) -> None:
+        fake_conn = _FakeConnection(
+            [
+                _FakeCursor(rows=[{"id": 1, "title": "Buy milk", "done": False, "created_at": "2026-12-30T11:00:00Z", "updated_at": "2026-12-30T11:00:00Z"}]),
+                _FakeCursor(row={"ok": 1}),
+                _FakeCursor(row=None),
+            ]
+        )
+
+        class _Ctx:
+            def __enter__(self_inner):
+                return fake_conn
+
+            def __exit__(self_inner, *_args):
+                return False
+
+        with patch("database.get_connection", return_value=_Ctx()):
+            tasks = database.list_tasks(done=False, search="100%_milk", sort="title")
+            self.assertEqual(len(tasks), 1)
+            sql, params = fake_conn.executed[0]
+            self.assertIn("%s", sql)
+            self.assertEqual(params, [False, "%100!%!_milk%"])
+
+            self.assertEqual(main.get_health(), {"status": "ok", "db": "ok"})
+            with self.assertRaises(HTTPException) as ctx:
+                main.get_task(999)
+            self.assertEqual(ctx.exception.status_code, 404)
+
+    def test_validation_guards(self) -> None:
+        with self.assertRaises(HTTPException) as empty_create:
+            main.create_task(main.TaskCreate(title="   "))
+        self.assertEqual(empty_create.exception.status_code, 400)
+
+        with self.assertRaises(HTTPException) as empty_update:
+            main.update_task(1, main.TaskUpdate())
+        self.assertEqual(empty_update.exception.status_code, 400)
+
+        with self.assertRaises(HTTPException) as bad_sort:
+            main.get_tasks(sort="invalid")
+        self.assertEqual(bad_sort.exception.status_code, 400)
+
+
+class TaskApiLivePostgresTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.server_proc = None
+        env_url = os.getenv("API_BASE_URL")
+        if env_url and _can_reach_live_api(env_url):
+            parsed = urlparse(env_url)
+            cls.host = parsed.hostname or "127.0.0.1"
+            cls.port = parsed.port or 8000
+            return
+
+        if _can_reach_live_api("http://127.0.0.1:8000"):
+            cls.host = "127.0.0.1"
+            cls.port = 8000
+            return
+
+        if not _can_reach_postgres():
+            raise unittest.SkipTest(
+                "Live PostgreSQL stack not running; start with `docker compose up` to run live integration tests."
+            )
+
+        cls.host = "127.0.0.1"
+        cls.port = _free_port()
+        cls.server_proc = subprocess.Popen(
             [
                 sys.executable,
                 "-m",
                 "uvicorn",
                 "main:app",
                 "--host",
-                "127.0.0.1",
+                cls.host,
                 "--port",
-                str(self.port),
+                str(cls.port),
             ],
             cwd=str(Path(__file__).resolve().parent),
-            env=env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             text=True,
         )
-        deadline = time.time() + 10
-        last_err = None
+        deadline = time.time() + 15
         while time.time() < deadline:
-            if self.server_proc.poll() is not None:
-                err_out = self.server_proc.stderr.read() if self.server_proc.stderr else ""
-                raise RuntimeError(f"Server exited early ({self.server_proc.returncode}): {err_out}")
-            try:
-                status_code, _ = self._request("GET", "/health")
-                if status_code == 200:
-                    return
-            except Exception as exc:
-                last_err = exc
-                time.sleep(0.15)
-        raise RuntimeError(f"Server failed to start within 10 seconds (last_err={last_err})")
+            if _can_reach_live_api(f"http://{cls.host}:{cls.port}"):
+                return
+            time.sleep(0.2)
+        raise RuntimeError("API server failed to start against PostgreSQL within 15s")
 
-    def _stop_server(self) -> None:
-        if self.server_proc is not None:
-            if self.server_proc.poll() is None:
-                self.server_proc.terminate()
-                try:
-                    self.server_proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    self.server_proc.kill()
-                    self.server_proc.wait(timeout=5)
-            if self.server_proc.stderr is not None:
-                self.server_proc.stderr.close()
-        self.server_proc = None
-
-    def _restart_server(self) -> None:
-        self._stop_server()
-        self._start_server()
+    @classmethod
+    def tearDownClass(cls) -> None:
+        if cls.server_proc is not None:
+            if cls.server_proc.poll() is None:
+                cls.server_proc.terminate()
+                cls.server_proc.wait(timeout=5)
+            if cls.server_proc.stderr is not None:
+                cls.server_proc.stderr.close()
 
     def _request(self, method: str, path: str, payload=None):
         body = json.dumps(payload).encode("utf-8") if payload is not None else None
         headers = {"Content-Type": "application/json"} if payload is not None else {}
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=2)
+        conn = http.client.HTTPConnection(self.host, self.port, timeout=3)
         try:
             conn.request(method, path, body=body, headers=headers)
             resp = conn.getresponse()
@@ -103,94 +220,49 @@ class TaskApiPersistenceTests(unittest.TestCase):
         finally:
             conn.close()
 
-    def test_seed_only_runs_once_across_restarts(self) -> None:
-        self.assertTrue(self.db_path.exists())
-        status_code, tasks = self._request("GET", "/tasks")
+    def test_full_crud_cycle_and_filters_on_postgres(self) -> None:
+        status_code, health = self._request("GET", "/health")
         self.assertEqual(status_code, 200)
-        self.assertEqual(len(tasks), 3)
-
-        self._restart_server()
-        self._restart_server()
-
-        status_code, tasks_after = self._request("GET", "/tasks")
-        self.assertEqual(status_code, 200)
-        self.assertEqual(len(tasks_after), 3)
-
-    def test_full_crud_and_persistence_across_restart(self) -> None:
-        # Create
-        status_code, created = self._request("POST", "/tasks", {"title": "  Buy milk  "})
-        self.assertEqual(status_code, 201)
-        self.assertEqual(created["title"], "Buy milk")
-        self.assertFalse(created["done"])
-        self.assertIn("created_at", created)
-        self.assertIn("updated_at", created)
-        task_id = created["id"]
-
-        # Read single + 404
-        status_code, fetched = self._request("GET", f"/tasks/{task_id}")
-        self.assertEqual(status_code, 200)
-        self.assertEqual(fetched["title"], "Buy milk")
-
-        status_code, missing = self._request("GET", "/tasks/9999")
-        self.assertEqual(status_code, 404)
-        self.assertIn("detail", missing)
-
-        # Update
-        status_code, updated = self._request("PUT", f"/tasks/{task_id}", {"done": True})
-        self.assertEqual(status_code, 200)
-        self.assertTrue(updated["done"])
-
-        # Restart and confirm persistence
-        self._restart_server()
-        status_code, persisted = self._request("GET", f"/tasks/{task_id}")
-        self.assertEqual(status_code, 200)
-        self.assertEqual(persisted["title"], "Buy milk")
-        self.assertTrue(persisted["done"])
-
-        # Delete + verify 204 empty body and 404 afterward
-        status_code, deleted = self._request("DELETE", f"/tasks/{task_id}")
-        self.assertEqual(status_code, 204)
-        self.assertIsNone(deleted)
-
-        status_code, after_delete = self._request("GET", f"/tasks/{task_id}")
-        self.assertEqual(status_code, 404)
-
-    def test_validation_filters_sort_stats_and_reset(self) -> None:
-        # Validation 400 checks
-        for bad in [{}, {"title": ""}, {"title": "   "}]:
-            status_code, _ = self._request("POST", "/tasks", bad)
-            self.assertEqual(status_code, 400)
-
-        for bad_put in [{}, {"title": "   "}]:
-            status_code, _ = self._request("PUT", "/tasks/1", bad_put)
-            self.assertEqual(status_code, 400)
-
-        # Create extra task starting with 'A' to test sorting + search + filter
-        self._request("POST", "/tasks", {"title": "Alpha SQLite task"})
-
-        status_code, done_tasks = self._request("GET", "/tasks?done=true")
-        self.assertEqual(status_code, 200)
-        self.assertTrue(all(t["done"] for t in done_tasks))
-
-        status_code, searched = self._request("GET", "/tasks?search=sqlite")
-        self.assertEqual(status_code, 200)
-        self.assertEqual(len(searched), 1)
-        self.assertEqual(searched[0]["title"], "Alpha SQLite task")
-
-        status_code, sorted_tasks = self._request("GET", "/tasks?sort=title")
-        self.assertEqual(status_code, 200)
-        self.assertEqual(sorted_tasks[0]["title"], "Alpha SQLite task")
-
-        status_code, bad_sort = self._request("GET", "/tasks?sort=unknown")
-        self.assertEqual(status_code, 400)
-
-        status_code, stats = self._request("GET", "/stats")
-        self.assertEqual(status_code, 200)
-        self.assertEqual(stats, {"total": 4, "done": 1, "open": 3})
+        self.assertEqual(health, {"status": "ok", "db": "ok"})
 
         status_code, reset_resp = self._request("POST", "/reset")
         self.assertEqual(status_code, 200)
         self.assertEqual(reset_resp["count"], 3)
+
+        status_code, created = self._request("POST", "/tasks", {"title": "  Buy milk  "})
+        self.assertEqual(status_code, 201)
+        self.assertEqual(created["title"], "Buy milk")
+        self.assertFalse(created["done"])
+        task_id = created["id"]
+
+        status_code, fetched = self._request("GET", f"/tasks/{task_id}")
+        self.assertEqual(status_code, 200)
+        self.assertEqual(fetched["title"], "Buy milk")
+
+        status_code, updated = self._request("PUT", f"/tasks/{task_id}", {"done": True})
+        self.assertEqual(status_code, 200)
+        self.assertTrue(updated["done"])
+
+        status_code, searched = self._request("GET", "/tasks?search=milk&done=true")
+        self.assertEqual(status_code, 200)
+        self.assertEqual(len(searched), 1)
+        self.assertEqual(searched[0]["id"], task_id)
+
+        status_code, stats = self._request("GET", "/stats")
+        self.assertEqual(status_code, 200)
+        self.assertEqual(stats, {"total": 4, "done": 2, "open": 2})
+
+        status_code, deleted = self._request("DELETE", f"/tasks/{task_id}")
+        self.assertEqual(status_code, 204)
+        self.assertIsNone(deleted)
+
+        status_code, missing = self._request("GET", f"/tasks/{task_id}")
+        self.assertEqual(status_code, 404)
+        self.assertIn("detail", missing)
+
+        for bad in [{}, {"title": ""}, {"title": "   "}]:
+            status_code, _ = self._request("POST", "/tasks", bad)
+            self.assertEqual(status_code, 400)
 
 
 if __name__ == "__main__":

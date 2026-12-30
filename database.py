@@ -223,3 +223,10 @@ def reset_tasks() -> int:
                 [(t["title"], bool(t["done"])) for t in INITIAL_TASKS],
             )
     return len(INITIAL_TASKS)
+
+
+def check_db_health() -> bool:
+    """Runs SELECT 1 against PostgreSQL to verify database connectivity."""
+    with get_connection() as conn:
+        row = conn.execute("SELECT 1 AS ok").fetchone()
+    return bool(row and row["ok"] == 1)

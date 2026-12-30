@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from database import (
+    check_db_health,
     create_task as db_create_task,
     delete_task as db_delete_task,
     get_stats as db_get_stats,
@@ -65,8 +66,16 @@ def get_root():
 
 @app.get("/health", summary="Health Check", tags=["Meta"])
 def get_health():
-    """Returns the operational status of the service."""
-    return {"status": "ok"}
+    """Verifies API and PostgreSQL database connectivity with SELECT 1."""
+    try:
+        if check_db_health():
+            return {"status": "ok", "db": "ok"}
+    except Exception:
+        pass
+    raise HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="Database health check failed",
+    )
 
 @app.get("/stats", summary="Get Task Statistics", tags=["Analytics"])
 def get_stats():
