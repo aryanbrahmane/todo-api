@@ -108,3 +108,49 @@ def init_db(max_attempts: int = 10, retry_delay: float = 1.5) -> None:
             time.sleep(retry_delay)
 
     raise RuntimeError(f"Could not connect to PostgreSQL after {max_attempts} attempts: {last_error}")
+
+
+def _escape_like(term: str) -> str:
+    """Escapes SQL LIKE wildcard characters so user input is matched literally."""
+    return term.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+
+
+def list_tasks(
+    done: Optional[bool] = None,
+    search: Optional[str] = None,
+    sort: Optional[str] = None,
+) -> List[Dict[str, object]]:
+    """Fetches tasks from PostgreSQL with optional status filter, title search, and sorting."""
+    query = f"SELECT {TASK_COLUMNS} FROM tasks"
+    clauses: List[str] = []
+    params: List[object] = []
+
+    if done is not None:
+        clauses.append("done = %s")
+        params.append(bool(done))
+
+    if search:
+        clauses.append("title ILIKE %s ESCAPE '!'")
+        params.append(f"%{_escape_like(search)}%")
+
+    if clauses:
+        query += " WHERE " + " AND ".join(clauses)
+
+    if sort == "title":
+        query += " ORDER BY LOWER(title) ASC, id ASC"
+    else:
+        query += " ORDER BY id ASC"
+
+    with get_connection() as conn:
+        rows = conn.execute(query, params).fetchall()
+    return [_row_to_task(row) for row in rows]
+
+
+def get_task_by_id(task_id: int) -> Optional[Dict[str, object]]:
+    """Fetches a single task by primary key using a parameterized query."""
+    with get_connection() as conn:
+        row = conn.execute(
+            f"SELECT {TASK_COLUMNS} FROM tasks WHERE id = %s",
+            (task_id,),
+        ).fetchone()
+    return _row_to_task(row) if row else None
