@@ -1,46 +1,63 @@
-# FlyRank Backend Track - Task Management API (Week 2 A1 & Week 3 A2)
+# FlyRank Backend Track - Task Management API (A1 -> A2 -> A3)
 
-A lightweight RESTful CRUD API built with **Python 3**, **FastAPI**, and **SQLite (`sqlite3`)** where tasks persist across server restarts in `tasks.db`.
+A containerized RESTful CRUD API built with **Python 3**, **FastAPI**, **PostgreSQL**, and **Docker Compose**.
+This repository tracks the three storage swaps across the FlyRank Backend Track:
+- **A1:** In-memory Python list (volatile on restart)
+- **A2:** Local SQLite file (`tasks.db`)
+- **A3 (Current):** Containerized PostgreSQL server (`db` service) + containerized FastAPI (`api` service) started together with one command.
 
 ---
 
-## Quickstart Guide
+## Quickstart Guide (One Command with Docker Compose)
 
-### 1. Requirements & Installation
-* Python 3.10+ installed
+### 1. Requirements
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/) (or Podman + Compose) installed and running
 
+### 2. Configure Secrets & Run the Whole Stack
 ```bash
-# Clone repository
+# 1. Clone repository
 git clone https://github.com/aryanbrahmane/todo-api.git
 cd todo-api
 
-# Setup virtual environment
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
+# 2. Create your local .env from the committed template (never commit .env!)
+cp .env.example .env
 
-# Install dependencies
-pip install -r requirements.txt
+# 3. Start PostgreSQL + FastAPI together
+docker compose up --build
 ```
+- **API URL:** `http://localhost:8000`
+- **Swagger UI Interactive Docs:** `http://localhost:8000/docs`
+- **PostgreSQL:** `localhost:5432` (persisted via Docker named volume `taskdata:/var/lib/postgresql/data`)
+- **Automatic Setup:** On startup, the API creates the `tasks` table (with `idx_tasks_done` and `idx_tasks_title` indexes) and seeds 3 initial tasks once if empty.
 
-### 2. Run Application (One Command)
+### 3. Environment Variables (`.env.example`)
+See [`.env.example`](.env.example) for required variables (`.env` is git-ignored so secrets are never committed):
+
+| Variable | Purpose | Example |
+| :--- | :--- | :--- |
+| `POSTGRES_USER` | PostgreSQL username for the `db` container | `postgres` |
+| `POSTGRES_PASSWORD` | PostgreSQL password (keep secret in `.env`) | `changeme` |
+| `POSTGRES_DB` | Database name created on first boot | `tasks` |
+| `DATABASE_URL` | Connection string used when running API locally against container DB | `postgresql://postgres:changeme@localhost:5432/tasks` |
+
+### 4. Local Development Without Containerizing API (Optional)
 ```bash
+# Start only PostgreSQL in Docker
+docker run --name taskdb -e POSTGRES_PASSWORD=dev -e POSTGRES_DB=tasks \
+  -p 5432:5432 -v taskdata:/var/lib/postgresql/data -d postgres:16-alpine
+
+# Create & activate virtual environment, install deps, and run FastAPI locally
+python -m venv venv
+source venv/bin/activate  # Windows: venv\Scripts\activate
+pip install -r requirements.txt
 uvicorn main:app --reload
 ```
-- **Server URL:** `http://localhost:8000`
-- **Swagger UI Interactive Docs:** `http://localhost:8000/docs`
-- **Database File:** `tasks.db` is created and seeded automatically with 3 example tasks on first startup (no manual DB setup required).
 
-### 3. Run Automated API & Persistence Tests
+### 5. Run Automated Tests
 ```bash
 python test_api.py
 ```
-
----
-
-## Why SQLite? & Where Data Lives
-
-- **Why SQLite:** SQLite is serverless, zero-configuration, and built directly into Python's standard library (`sqlite3`). It stores the entire database in a single local file on disk, letting data survive server restarts with zero external database setup (whereas high-concurrency multi-server production workloads would move to PostgreSQL).
-- **Where the database lives:** `./tasks.db` in the project root (overridable via the `TASKS_DB_PATH` environment variable for isolated testing). It is listed in `.gitignore` so every fresh clone starts cleanly and auto-generates its own `tasks.db`.
+- Runs contract tests (SQL parameterization, validation, health check) offline and automatically runs full live CRUD integration tests when the Docker stack or PostgreSQL is running.
 
 ---
 
@@ -49,9 +66,9 @@ python test_api.py
 | Method | Endpoint | Description | Status Codes |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/` | API Metadata | `200` |
-| `GET` | `/health` | Server Health Status | `200` |
+| `GET` | `/health` | App + PostgreSQL `SELECT 1` Health Check | `200`, `503` |
 | `GET` | `/stats` | Task Counts (`total`, `done`, `open`) via SQL `COUNT(*)` | `200` |
-| `POST` | `/reset` | Restore Initial 3 Seeded Tasks (Transactional) | `200` |
+| `POST` | `/reset` | Restore Initial 3 Seeded Tasks (`TRUNCATE ... RESTART IDENTITY`) | `200` |
 | `GET` | `/tasks` | List Tasks (`?done=true`, `?search=term`, `?sort=title`) | `200`, `400` |
 | `GET` | `/tasks/{id}` | Get Task Details | `200`, `404` |
 | `POST` | `/tasks` | Create New Task | `201`, `400` |
@@ -62,67 +79,62 @@ python test_api.py
 ```bash
 curl -i -X POST http://localhost:8000/tasks \
   -H "Content-Type: application/json" \
-  -d '{"title":"Complete Week 3 Assignment"}'
+  -d '{"title":"Containerize task API"}'
 ```
 
 ```http
 HTTP/1.1 201 Created
 content-type: application/json
 
-{"id":4,"title":"Complete Week 3 Assignment","done":false,"created_at":"2026-12-29T11:10:00Z","updated_at":"2026-12-29T11:10:00Z"}
+{"id":4,"title":"Containerize task API","done":false,"created_at":"2026-12-30T11:15:00Z","updated_at":"2026-12-30T11:15:00Z"}
 ```
 
 ---
 
-## Persistence & SQL Exploration (Week 3 A2)
+## PostgreSQL & Persistence Verification (A3)
 
-### Stage 4 Example SQL Query
-Executed directly against `tasks.db` (see [queries.sql](queries.sql)):
+### Inspecting Postgres Inside the Container
+```bash
+docker compose exec db psql -U postgres -d tasks -c "\dt" -c "SELECT * FROM tasks;"
+```
+
+### PostgreSQL Database Screenshot
+> **Action required after running `docker compose up`:** Capture a screenshot of `psql` (`\dt` + `SELECT * FROM tasks;`) or pgAdmin/DBeaver connected to `localhost:5432/tasks`, save it as `postgres-db.png` in the repo root, and replace this placeholder:
+>
+> `![PostgreSQL tasks table](postgres-db.png)`
+
+---
+
+## Engineering Notes & Stretch Reflections (A3)
+
+- **Same API Across Three Storage Engines:** Keeping the exact same endpoints, status codes (`200`, `201`, `204`, `400`, `404`), and response shapes across in-memory Python lists (A1), SQLite (A2), and PostgreSQL (A3) proves that storage is just an implementation detail—only [`database.py`](database.py) changed while route handlers in [`main.py`](main.py) remained stable (which A15 Layered Architecture formalizes cleanly).
+- **Database Health Check (`GET /health`):** Runs `SELECT 1` against PostgreSQL and returns `200 {"status": "ok", "db": "ok"}` or `503`. A load balancer polls this endpoint and automatically stops routing user traffic to an API instance whose database connection is down.
+- **Why Volumes Exist:** Without a named volume (`taskdata:/var/lib/postgresql/data`), deleting or recreating the `db` container wipes PostgreSQL's writable container layer and loses every row; mounting a volume stores database files outside the container lifecycle so data survives `docker compose down` and `up`.
+- **Multi-stage [`Dockerfile`](Dockerfile):** Uses a `python:3.12-slim` builder stage to install dependencies into `/opt/venv` and copies only `/opt/venv` plus [`main.py`](main.py) and [`database.py`](database.py) into a non-root runtime stage.
+
+---
+
+## Previous Assignment History (A1 & A2)
+
+### A2 Persistence & DB Browser Screenshot
+Executed SQL queries directly against SQLite `tasks.db` (see [`queries.sql`](queries.sql)):
 ```sql
 SELECT * FROM tasks WHERE done = 1;
 ```
-**What it returned:** It returned `[(2, 'Complete Backend Assignment', 1)]`, showing only the completed task row directly from disk—and running `UPDATE tasks SET done = 1;` followed by `GET /tasks` reflected the change immediately without restarting the server because both read the same `tasks.db` file.
-
-### DB Browser for SQLite Screenshot
 ![DB Browser tasks.db](db-browser.png)
 
----
-
-## Optional Extras & Engineering Notes
-
-- **API Equivalence Proof (`test_api.py`):** Keeping the same endpoints, status codes (`200`, `201`, `204`, `400`, `404`), and payloads passing against SQLite proves that storage is just an implementation detail—clients cannot tell whether tasks live in a Python list or in `tasks.db`.
-- **Indexes (`idx_tasks_done`, `idx_tasks_title`):** Database indexes let SQLite locate matching rows directly by `done` status or `title` instead of scanning every row in the table on each filtered or sorted query.
-- **Transactions:** Wrapping multi-step seed and reset operations in a SQLite transaction guarantees all-or-nothing atomicity so a failure mid-operation never leaves the `tasks` table half-populated.
-- **Timestamps & Schema Evolution (`created_at`, `updated_at`):** Adding `created_at` and `updated_at` after `tasks.db` already existed meant `CREATE TABLE IF NOT EXISTS` alone wouldn't update old databases, requiring `PRAGMA table_info(tasks)` checks, `ALTER TABLE` statements, and row backfills. Experiencing that friction firsthand is why formal schema migrations exist.
-
----
-
-## Week 2 A1 Observations & AI Rematch
-
-### Mortality Experiment Observation (A1)
-**What happened when restarting the server in A1?**
-All created and modified tasks disappeared, reverting back to the initial 3 pre-filled items because data lived strictly in volatile RAM. Moving storage to SQLite (`tasks.db`) in A2 solved this so tasks now survive restarts.
+### A1 Mortality Experiment Observation
+In A1, restarting the server wiped created/updated tasks because data lived strictly in volatile RAM. Moving to SQLite (A2) and then containerized PostgreSQL with a Docker volume (A3) gives true persistence across restarts.
 
 ### A2 AI Rematch (AI vs Me — SQLite Migration)
-Quarantined AI implementations live in [`ai-version/main_ai_sqlite.py`](ai-version/main_ai_sqlite.py) (v1) and [`ai-version/main_ai_sqlite_v2.py`](ai-version/main_ai_sqlite_v2.py) (v2), while the hand-built submission in [`main.py`](main.py) and [`database.py`](database.py) remains untouched.
+Quarantined AI implementations live in [`ai-version/main_ai_sqlite.py`](ai-version/main_ai_sqlite.py) (v1) and [`ai-version/main_ai_sqlite_v2.py`](ai-version/main_ai_sqlite_v2.py) (v2).
+- **What AI did better:** Clean parameterized `?` placeholders and `bool(r["done"])` conversion.
+- **What AI missed:** `POST {}` returned `422` instead of `400`, `PUT {}` returned `200` instead of `400`, and `/stats` was omitted (`404`).
+- **Rematch (v2):** Adding `lifespan`, context-managed connection rollback/close, `RequestValidationError` -> `400`, and `/stats` fixed all mismatches.
 
-- **Initial Prompt Used (v1):**
-  > "Migrate my FastAPI in-memory task CRUD API to Python sqlite3 using tasks.db. Create a tasks table (id, title, done) if missing, seed 3 example tasks only when the table is empty, keep GET /tasks, GET /tasks/{id}, POST /tasks, PUT /tasks/{id}, and DELETE /tasks/{id} working with parameterized SQL queries, and return 400 on empty title and 404 when a task ID is not found."
-- **Concrete Findings (`git diff --no-index database.py ai-version/main_ai_sqlite.py` & live checks):**
-  1. **What AI did better:** Kept v1 concise in a single file with clean parameterized `?` placeholders on every SQL query and proper boolean conversion (`bool(r["done"])`).
-  2. **What AI got wrong or quietly ignored:** Sending `{}` to `POST /tasks` returned `422` instead of `400` (default Pydantic behavior without a `RequestValidationError` handler), sending `{}` to `PUT /tasks/1` returned `200` instead of `400`, and `setup_db()` ran at import time with manual `conn.close()` calls that leak connections if an exception is raised before `close()`.
-  3. **What the prompt forgot to specify (and AI silently decided):** The prompt didn't name A1's `/stats`, `/reset`, `?done=`, `?search=` filters, or `lifespan` startup, so the AI omitted `/stats` (`404 Not Found`) and query filtering completely and put routes + storage together in one file instead of separating [`database.py`](database.py).
-- **Rematch (v2):** After updating the prompt to specify FastAPI `lifespan`, context-managed connection closing/rollback, a `RequestValidationError` -> `400` handler, `/stats`, and `?done=`/`?search=` filters, v2 returned `400` on invalid bodies (`POST {}`, `PUT {}`) and `200` on `GET /stats` cleanly.
+### A1 AI Rematch (In-Memory) & Screenshots
+- **What AI missed:** Used `200 OK` on `DELETE` instead of `204 No Content`, skipped `.strip()` whitespace checks, and defaulted to UUID strings instead of integer IDs.
 
-### A1 AI Rematch (In-Memory)
-- **Prompt Used:**
-  > "Write a single-file Python FastAPI server implementing a task CRUD API on an in-memory list. The API must have: GET / returning API name/version, GET /health returning status ok, GET /tasks listing all tasks with optional query params done (bool) and search (str), GET /tasks/{id} returning 404 with JSON if missing, POST /tasks taking {title: str}, validating non-empty string, returning status 201 with created task, PUT /tasks/{id} updating title or done, DELETE /tasks/{id} returning status 204. Use proper HTTP status codes throughout. Include auto-generated Swagger UI."
-- **Findings:**
-  - **What AI did better:** Structured Pydantic response models neatly to automatically filter internal dictionary attributes.
-  - **What AI missed / got wrong:** Used `200 OK` for deletion instead of `204 No Content`, and failed to strip whitespace on empty titles (`"   "` passed validation).
-  - **Prompt Omissions:** Failed to specify integer auto-incrementing IDs vs UUIDs; the AI defaulted to string UUIDs.
-
-### Week 2 Swagger UI & Working Screenshots
 ![Swagger UI Endpoints](image.png)
 ![Swagger UI Schemas](image-1.png)
 ![Sample GET Output](image-2.png)
