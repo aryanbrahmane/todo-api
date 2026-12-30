@@ -154,3 +154,72 @@ def get_task_by_id(task_id: int) -> Optional[Dict[str, object]]:
             (task_id,),
         ).fetchone()
     return _row_to_task(row) if row else None
+
+
+def create_task(title: str) -> Dict[str, object]:
+    """Inserts a new task into PostgreSQL and returns the created record."""
+    with get_connection() as conn:
+        row = conn.execute(
+            f"INSERT INTO tasks (title, done) VALUES (%s, %s) RETURNING {TASK_COLUMNS}",
+            (title, False),
+        ).fetchone()
+    return _row_to_task(row)
+
+
+def update_task(
+    task_id: int,
+    title: Optional[str] = None,
+    done: Optional[bool] = None,
+) -> Optional[Dict[str, object]]:
+    """Updates an existing task in PostgreSQL and returns it, or None if not found."""
+    with get_connection() as conn:
+        row = conn.execute(
+            f"""
+            UPDATE tasks
+            SET title = COALESCE(%s, title),
+                done = COALESCE(%s, done),
+                updated_at = NOW()
+            WHERE id = %s
+            RETURNING {TASK_COLUMNS}
+            """,
+            (title, done, task_id),
+        ).fetchone()
+    return _row_to_task(row) if row else None
+
+
+def delete_task(task_id: int) -> bool:
+    """Deletes a task by ID; returns True if a row was deleted."""
+    with get_connection() as conn:
+        cursor = conn.execute("DELETE FROM tasks WHERE id = %s", (task_id,))
+    return cursor.rowcount > 0
+
+
+def get_stats() -> Dict[str, int]:
+    """Computes total, completed, and open task counts in PostgreSQL."""
+    with get_connection() as conn:
+        row = conn.execute(
+            """
+            SELECT COUNT(*) AS total,
+                   COUNT(*) FILTER (WHERE done) AS completed
+            FROM tasks
+            """
+        ).fetchone()
+    total = int(row["total"])
+    completed = int(row["completed"])
+    return {
+        "total": total,
+        "done": completed,
+        "open": total - completed,
+    }
+
+
+def reset_tasks() -> int:
+    """Resets the tasks table to the initial 3 seeded tasks in one transaction."""
+    with get_connection() as conn:
+        conn.execute("TRUNCATE TABLE tasks RESTART IDENTITY")
+        with conn.cursor() as cur:
+            cur.executemany(
+                "INSERT INTO tasks (title, done) VALUES (%s, %s)",
+                [(t["title"], bool(t["done"])) for t in INITIAL_TASKS],
+            )
+    return len(INITIAL_TASKS)

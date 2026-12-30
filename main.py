@@ -1,6 +1,6 @@
 """
-Week 3 Assignment A2
-Database-Backed CRUD API with FastAPI & SQLite
+Week 1 / Assignment A3
+Containerized CRUD API with FastAPI & PostgreSQL
 """
 
 from contextlib import asynccontextmanager
@@ -24,14 +24,14 @@ from database import (
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Initializes SQLite schema and initial seed data on startup."""
+    """Initializes PostgreSQL schema and initial seed data on startup."""
     init_db()
     yield
 
 
 app = FastAPI(
     title="Task Management API",
-    description="A lightweight SQLite-backed CRUD REST API for task management.",
+    description="A containerized PostgreSQL-backed CRUD REST API for task management.",
     version="1.0.0",
     lifespan=lifespan,
 )
@@ -70,12 +70,12 @@ def get_health():
 
 @app.get("/stats", summary="Get Task Statistics", tags=["Analytics"])
 def get_stats():
-    """Computes total, completed, and open task counts dynamically in SQLite."""
+    """Computes total, completed, and open task counts dynamically in PostgreSQL."""
     return db_get_stats()
 
 @app.post("/reset", summary="Reset Database to Default State", tags=["Admin"])
 def reset_tasks():
-    """Restores initial example dataset in SQLite (Useful for test automated flows)."""
+    """Restores initial example dataset in PostgreSQL (Useful for test automated flows)."""
     count = db_reset_tasks()
     return {"message": "Database reset successfully", "count": count}
 
@@ -85,7 +85,7 @@ def get_tasks(
     search: Optional[str] = Query(None, description="Case-insensitive search by title substring"),
     sort: Optional[str] = Query(None, description="Optional sort order: 'id' (default) or 'title'")
 ):
-    """Retrieves tasks with optional query filters and sorting from SQLite."""
+    """Retrieves tasks with optional query filters and sorting from PostgreSQL."""
     if sort is not None and sort not in {"id", "title"}:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -95,7 +95,7 @@ def get_tasks(
 
 @app.get("/tasks/{task_id}", summary="Get Single Task", tags=["Tasks"])
 def get_task(task_id: int):
-    """Fetches task details by ID from SQLite."""
+    """Fetches task details by ID from PostgreSQL."""
     task = get_task_by_id(task_id)
     if task is not None:
         return task
@@ -106,7 +106,7 @@ def get_task(task_id: int):
 
 @app.post("/tasks", status_code=status.HTTP_201_CREATED, summary="Create Task", tags=["Tasks"])
 def create_task(task_in: TaskCreate):
-    """Creates a new task in SQLite after verifying input validity."""
+    """Creates a new task in PostgreSQL after verifying input validity."""
     clean_title = task_in.title.strip()
     if not clean_title:
         raise HTTPException(
@@ -118,7 +118,7 @@ def create_task(task_in: TaskCreate):
 
 @app.put("/tasks/{task_id}", summary="Update Task", tags=["Tasks"])
 def update_task(task_id: int, task_in: TaskUpdate):
-    """Updates existing task fields in SQLite."""
+    """Updates existing task fields in PostgreSQL."""
     if task_in.title is None and task_in.done is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -144,7 +144,7 @@ def update_task(task_id: int, task_in: TaskUpdate):
 
 @app.delete("/tasks/{task_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete Task", tags=["Tasks"])
 def delete_task(task_id: int):
-    """Deletes a task by ID from SQLite."""
+    """Deletes a task by ID from PostgreSQL."""
     if not db_delete_task(task_id):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
