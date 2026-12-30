@@ -99,9 +99,7 @@ docker compose exec db psql -U postgres -d tasks -c "\dt" -c "SELECT * FROM task
 ```
 
 ### PostgreSQL Database Screenshot
-> **Action required after running `docker compose up`:** Capture a screenshot of `psql` (`\dt` + `SELECT * FROM tasks;`) or pgAdmin/DBeaver connected to `localhost:5432/tasks`, save it as `postgres-db.png` in the repo root, and replace this placeholder:
->
-> `![PostgreSQL tasks table](postgres-db.png)`
+![PostgreSQL tasks table](postgres-db.png)
 
 ---
 
