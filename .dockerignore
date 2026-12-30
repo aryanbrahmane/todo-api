@@ -1,0 +1,14 @@
+venv/
+__pycache__/
+.git/
+.gitignore
+.env
+.env.*
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqbpro
+*.png
+ai-version/
+.pytest_cache/

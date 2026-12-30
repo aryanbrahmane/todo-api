@@ -3,8 +3,12 @@ __pycache__/
 .pytest_cache/
 *.pyc
 .DS_Store
+.env
+.env.*
+!.env.example
 tasks.db
 *.db
 *.db-journal
 *.db-wal
 *.db-shm
+*.sqbpro
