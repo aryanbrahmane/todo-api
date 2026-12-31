@@ -10,7 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from auth import AuthServiceError, init_supabase, login_user, signup_user
+from auth import AuthServiceError, init_supabase, login_user, signup_user, verify_access_token
 from database import (
     check_db_health,
     create_task as db_create_task,
@@ -127,7 +127,7 @@ def get_public_info():
 
 @app.get("/protected/profile", summary="Get Protected Profile", tags=["Protected"])
 def get_protected_profile(request: Request):
-    """Extracts Bearer token from Authorization header before serving profile."""
+    """Extracts and verifies a Bearer JWT with Supabase before returning user metadata."""
     auth_header = request.headers.get("Authorization", "")
     parts = auth_header.split(" ", 1)
     if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1].strip():
@@ -135,7 +135,9 @@ def get_protected_profile(request: Request):
             status.HTTP_401_UNAUTHORIZED,
             "Access token required",
         )
-    return {"token_received": True}
+    token = parts[1].strip()
+    user = verify_access_token(token)
+    return {"user": user}
 
 @app.get("/health", summary="Health Check", tags=["Meta"])
 def get_health():

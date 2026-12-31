@@ -134,3 +134,24 @@ def login_user(email: str, password: str) -> Dict[str, Any]:
         "expires_in": getattr(response.session, "expires_in", None),
         "user": serialize_user(response.user),
     }
+
+
+def verify_access_token(token: str) -> Dict[str, Any]:
+    """Verifies a Supabase JWT via network call and returns safe user metadata."""
+    client = get_supabase_client()
+    try:
+        response = client.auth.get_user(token)
+    except (AuthApiError, AuthError) as exc:
+        raise AuthServiceError(
+            status.HTTP_401_UNAUTHORIZED,
+            "Invalid or expired token",
+        ) from exc
+
+    user = getattr(response, "user", None) if response is not None else None
+    if user is None:
+        raise AuthServiceError(
+            status.HTTP_401_UNAUTHORIZED,
+            "Invalid or expired token",
+        )
+
+    return serialize_user(user)
