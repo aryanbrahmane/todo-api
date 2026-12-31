@@ -18,7 +18,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PATH="/opt/venv/bin:$PATH"
 
 COPY --from=builder /opt/venv /opt/venv
-COPY database.py main.py ./
+COPY auth.py database.py main.py ./
 
 RUN useradd --create-home --shell /bin/sh appuser \
     && chown -R appuser:appuser /app

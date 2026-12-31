@@ -1,6 +1,6 @@
 """
-Week 1 / Assignment A3
-Containerized CRUD API with FastAPI & PostgreSQL
+Week 2 / Assignment A4
+Authenticated CRUD & Auth API with FastAPI, PostgreSQL & Supabase Auth
 """
 
 from contextlib import asynccontextmanager
@@ -10,6 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from auth import init_supabase
 from database import (
     check_db_health,
     create_task as db_create_task,
@@ -25,15 +26,16 @@ from database import (
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Initializes PostgreSQL schema and initial seed data on startup."""
+    """Initializes PostgreSQL schema/seed data and Supabase client on startup."""
     init_db()
+    init_supabase()
     yield
 
 
 app = FastAPI(
-    title="Task Management API",
-    description="A containerized PostgreSQL-backed CRUD REST API for task management.",
-    version="1.0.0",
+    title="Task Management & Auth API",
+    description="A containerized PostgreSQL CRUD & Supabase-authenticated REST API.",
+    version="1.1.0",
     lifespan=lifespan,
 )
 
