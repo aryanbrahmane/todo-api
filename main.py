@@ -10,7 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from auth import init_supabase
+from auth import AuthServiceError, init_supabase, login_user, signup_user
 from database import (
     check_db_health,
     create_task as db_create_task,
@@ -45,10 +45,27 @@ async def validation_exception_handler(_request: Request, exc: RequestValidation
     """Returns 400 Bad Request for invalid or missing request body fields."""
     return JSONResponse(
         status_code=status.HTTP_400_BAD_REQUEST,
-        content={"detail": "Invalid request body", "errors": exc.errors()},
+        content={
+            "error": "Invalid request body",
+            "detail": "Invalid request body",
+            "errors": exc.errors(),
+        },
+    )
+
+
+@app.exception_handler(AuthServiceError)
+async def auth_service_exception_handler(_request: Request, exc: AuthServiceError):
+    """Returns structured JSON error payloads for authentication/authorization failures."""
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"error": exc.message},
     )
 
 # Models
+class AuthCredentials(BaseModel):
+    email: Optional[str] = Field(None, description="User email address.")
+    password: Optional[str] = Field(None, description="User password.")
+
 class TaskCreate(BaseModel):
     title: str = Field(..., description="The title of the task. Cannot be empty or whitespace.")
 
@@ -61,10 +78,45 @@ class TaskUpdate(BaseModel):
 def get_root():
     """Returns basic metadata and endpoint list."""
     return {
-        "name": "Task API",
-        "version": "1.0.0",
-        "endpoints": ["/tasks", "/health", "/stats", "/reset"]
+        "name": "Task Management & Auth API",
+        "version": "1.1.0",
+        "endpoints": [
+            "/auth/signup",
+            "/auth/login",
+            "/public/info",
+            "/protected/profile",
+            "/tasks",
+            "/health",
+            "/stats",
+            "/reset",
+        ],
     }
+
+
+@app.post("/auth/signup", status_code=status.HTTP_201_CREATED, summary="Sign Up", tags=["Auth"])
+def auth_signup(credentials: AuthCredentials):
+    """Registers a new user account via Supabase Auth."""
+    email = (credentials.email or "").strip()
+    password = credentials.password or ""
+    if not email or not password.strip():
+        raise AuthServiceError(
+            status.HTTP_400_BAD_REQUEST,
+            "Email and password are required",
+        )
+    return signup_user(email, password)
+
+
+@app.post("/auth/login", summary="Log In", tags=["Auth"])
+def auth_login(credentials: AuthCredentials):
+    """Authenticates a user via Supabase Auth and returns a JWT access token."""
+    email = (credentials.email or "").strip()
+    password = credentials.password or ""
+    if not email or not password.strip():
+        raise AuthServiceError(
+            status.HTTP_400_BAD_REQUEST,
+            "Email and password are required",
+        )
+    return login_user(email, password)
 
 @app.get("/health", summary="Health Check", tags=["Meta"])
 def get_health():
