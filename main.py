@@ -118,6 +118,25 @@ def auth_login(credentials: AuthCredentials):
         )
     return login_user(email, password)
 
+
+@app.get("/public/info", summary="Public Info", tags=["Public"])
+def get_public_info():
+    """Publicly accessible endpoint requiring no authentication."""
+    return {"message": "Welcome stranger! This info is public."}
+
+
+@app.get("/protected/profile", summary="Get Protected Profile", tags=["Protected"])
+def get_protected_profile(request: Request):
+    """Extracts Bearer token from Authorization header before serving profile."""
+    auth_header = request.headers.get("Authorization", "")
+    parts = auth_header.split(" ", 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1].strip():
+        raise AuthServiceError(
+            status.HTTP_401_UNAUTHORIZED,
+            "Access token required",
+        )
+    return {"token_received": True}
+
 @app.get("/health", summary="Health Check", tags=["Meta"])
 def get_health():
     """Verifies API and PostgreSQL database connectivity with SELECT 1."""
