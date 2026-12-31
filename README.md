@@ -95,9 +95,7 @@ curl -i http://localhost:8000/protected/profile \
 ```
 
 ### Swagger UI Bearer Auth Screenshot
-> **Action required after adding your Supabase credentials to `.env`:** Open `http://localhost:8000/docs`, click **Authorize**, paste your `access_token`, execute `GET /protected/profile`, save the screenshot as `swagger-auth.png` in the repo root, and replace this placeholder:
->
-> `![Swagger UI Bearer Auth](swagger-auth.png)`
+![Swagger UI Bearer Auth](swagger-auth.png)
 
 ---
 
