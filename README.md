@@ -1,151 +1,136 @@
-# FlyRank Backend Track - Task Management API (A1 -> A2 -> A3)
+# FlyRank Backend Track - Task Management & Auth API (A1 -> A2 -> A3 -> A4)
 
-A containerized RESTful CRUD API built with **Python 3**, **FastAPI**, **PostgreSQL**, and **Docker Compose**.
-This repository tracks the three storage swaps across the FlyRank Backend Track:
+A containerized, Supabase-authenticated REST API built with **Python 3**, **FastAPI**, **PostgreSQL**, **Supabase Auth**, and **Docker Compose**.
+
+This repository tracks all four assignments across the FlyRank Backend Track:
 - **A1:** In-memory Python list (volatile on restart)
 - **A2:** Local SQLite file (`tasks.db`)
-- **A3 (Current):** Containerized PostgreSQL server (`db` service) + containerized FastAPI (`api` service) started together with one command.
+- **A3:** Containerized PostgreSQL server + FastAPI (`docker compose up`)
+- **A4 (Current):** Supabase Auth (JWT sign up, log in, log out, token refresh), reusable `HTTPBearer` FastAPI middleware dependency, protected/admin routes, rate-limited login, and Swagger Bearer authentication.
 
 ---
 
-## Quickstart Guide (One Command with Docker Compose)
+## Quickstart Guide
 
-### 1. Requirements
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/) (or Podman + Compose) installed and running
+### 1. Supabase Setup (Free Tier)
+1. Create a free project at [supabase.com](https://supabase.com) (e.g., `Auth-Practice`).
+2. Under **Project Settings -> API**, copy your **Project URL** (`SUPABASE_URL`) and **anon public key** (`SUPABASE_KEY`).
+   > **Security rule:** Never use or commit the `service_role` key—only the `anon` key belongs in `SUPABASE_KEY`.
+3. Under **Authentication -> Sign In / Providers -> Email**, turn **Confirm email** off for local testing so fresh signups can log in immediately.
 
-### 2. Configure Secrets & Run the Whole Stack
+### 2. Configure `.env` (Never Commit `.env`)
 ```bash
-# 1. Clone repository
 git clone https://github.com/aryanbrahmane/todo-api.git
 cd todo-api
-
-# 2. Create your local .env from the committed template (never commit .env!)
 cp .env.example .env
-
-# 3. Start PostgreSQL + FastAPI together
-docker compose up --build
 ```
-- **API URL:** `http://localhost:8000`
-- **Swagger UI Interactive Docs:** `http://localhost:8000/docs`
-- **PostgreSQL:** `localhost:5432` (persisted via Docker named volume `taskdata:/var/lib/postgresql/data`)
-- **Automatic Setup:** On startup, the API creates the `tasks` table (with `idx_tasks_done` and `idx_tasks_title` indexes) and seeds 3 initial tasks once if empty.
-
-### 3. Environment Variables (`.env.example`)
-See [`.env.example`](.env.example) for required variables (`.env` is git-ignored so secrets are never committed):
+Fill in your real values in `.env` (`.env` is git-ignored; see [`.env.example`](.env.example)):
 
 | Variable | Purpose | Example |
 | :--- | :--- | :--- |
+| `SUPABASE_URL` | Your Supabase Project URL | `https://xyzcompany.supabase.co` |
+| `SUPABASE_KEY` | Your Supabase `anon` public key | `eyJhbGciOi...` |
+| `ADMIN_EMAIL` | Optional email granted access to `GET /protected/admin` | `admin@example.com` |
 | `POSTGRES_USER` | PostgreSQL username for the `db` container | `postgres` |
-| `POSTGRES_PASSWORD` | PostgreSQL password (keep secret in `.env`) | `changeme` |
-| `POSTGRES_DB` | Database name created on first boot | `tasks` |
-| `DATABASE_URL` | Connection string used when running API locally against container DB | `postgresql://postgres:changeme@localhost:5432/tasks` |
+| `POSTGRES_PASSWORD` | PostgreSQL password | `changeme` |
+| `POSTGRES_DB` | PostgreSQL database name | `tasks` |
+| `DATABASE_URL` | Connection string when running API locally | `postgresql://postgres:changeme@localhost:5432/tasks` |
 
-### 4. Local Development Without Containerizing API (Optional)
-```bash
-# Start only PostgreSQL in Docker
-docker run --name taskdb -e POSTGRES_PASSWORD=dev -e POSTGRES_DB=tasks \
-  -p 5432:5432 -v taskdata:/var/lib/postgresql/data -d postgres:16-alpine
+### 3. Run the API (One Command)
+- **Option A — Full containerized stack (FastAPI + PostgreSQL):**
+  ```bash
+  docker compose up --build
+  ```
+- **Option B — Run FastAPI locally (with Postgres running in Docker):**
+  ```bash
+  uvicorn main:app --reload
+  ```
+- **API URL:** `http://localhost:8000`
+- **Swagger UI (with Authorize padlock):** `http://localhost:8000/docs`
 
-# Create & activate virtual environment, install deps, and run FastAPI locally
-python -m venv venv
-source venv/bin/activate  # Windows: venv\Scripts\activate
-pip install -r requirements.txt
-uvicorn main:app --reload
-```
-
-### 5. Run Automated Tests
+### 4. Run Automated Tests
 ```bash
 python test_api.py
 ```
-- Runs contract tests (SQL parameterization, validation, health check) offline and automatically runs full live CRUD integration tests when the Docker stack or PostgreSQL is running.
 
 ---
 
-## Endpoints Summary
+## API Reference Table
 
-| Method | Endpoint | Description | Status Codes |
-| :--- | :--- | :--- | :--- |
-| `GET` | `/` | API Metadata | `200` |
-| `GET` | `/health` | App + PostgreSQL `SELECT 1` Health Check | `200`, `503` |
-| `GET` | `/stats` | Task Counts (`total`, `done`, `open`) via SQL `COUNT(*)` | `200` |
-| `POST` | `/reset` | Restore Initial 3 Seeded Tasks (`TRUNCATE ... RESTART IDENTITY`) | `200` |
-| `GET` | `/tasks` | List Tasks (`?done=true`, `?search=term`, `?sort=title`) | `200`, `400` |
-| `GET` | `/tasks/{id}` | Get Task Details | `200`, `404` |
-| `POST` | `/tasks` | Create New Task | `201`, `400` |
-| `PUT` | `/tasks/{id}` | Update Task (`title`, `done`) | `200`, `400`, `404` |
-| `DELETE` | `/tasks/{id}` | Delete Task | `204`, `404` |
+| Method | Endpoint | Auth Required | Description | Status Codes |
+| :--- | :--- | :--- | :--- | :--- |
+| `POST` | `/auth/signup` | No | Register a new account via Supabase Auth | `201`, `400` |
+| `POST` | `/auth/login` | No | Log in & receive JWT `access_token` + `refresh_token` (rate-limited) | `200`, `400`, `401`, `429` |
+| `POST` | `/auth/refresh` | No | Exchange `refresh_token` for a new `access_token` | `200`, `400`, `401` |
+| `POST` | `/auth/logout` | **Bearer JWT** | End user's Supabase session | `204`, `401` |
+| `GET` | `/public/info` | No | Public open endpoint | `200` |
+| `GET` | `/protected/profile` | **Bearer JWT** | Read verified user metadata (`id`, `email`, `created_at`, `role`) | `200`, `401` |
+| `GET` | `/protected/dashboard` | **Bearer JWT** | Second protected endpoint guarded by `Depends(get_current_user)` | `200`, `401` |
+| `GET` | `/protected/admin` | **Bearer JWT + Admin** | Admin-only endpoint demonstrating `401` vs `403` | `200`, `401`, `403` |
+| `GET` | `/` | No | API Metadata | `200` |
+| `GET` | `/health` | No | App + PostgreSQL `SELECT 1` Health Check | `200`, `503` |
+| `GET` | `/stats` | No | Task Counts (`total`, `done`, `open`) | `200` |
+| `POST` | `/reset` | No | Restore Initial 3 Seeded Tasks | `200` |
+| `GET` | `/tasks` | No | List Tasks (`?done=true`, `?search=term`, `?sort=title`) | `200`, `400` |
+| `GET` | `/tasks/{id}` | No | Get Task Details | `200`, `404` |
+| `POST` | `/tasks` | No | Create New Task | `201`, `400` |
+| `PUT` | `/tasks/{id}` | No | Update Task (`title`, `done`) | `200`, `400`, `404` |
+| `DELETE` | `/tasks/{id}` | No | Delete Task | `204`, `404` |
 
-### Sample Request & Response (`curl -i`)
+### Sample Auth Flow (`curl -i`)
 ```bash
-curl -i -X POST http://localhost:8000/tasks \
+# 1. Sign up
+curl -i -X POST http://localhost:8000/auth/signup \
   -H "Content-Type: application/json" \
-  -d '{"title":"Containerize task API"}'
+  -d '{"email":"test@example.com","password":"password123"}'
+
+# 2. Log in to receive access_token
+curl -i -X POST http://localhost:8000/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"test@example.com","password":"password123"}'
+
+# 3. Call protected endpoint (200 with valid token, 401 without or tampered)
+curl -i http://localhost:8000/protected/profile \
+  -H "Authorization: Bearer <YOUR_ACCESS_TOKEN>"
 ```
 
-```http
-HTTP/1.1 201 Created
-content-type: application/json
-
-{"id":4,"title":"Containerize task API","done":false,"created_at":"2026-12-30T11:15:00Z","updated_at":"2026-12-30T11:15:00Z"}
-```
+### Swagger UI Bearer Auth Screenshot
+> **Action required after adding your Supabase credentials to `.env`:** Open `http://localhost:8000/docs`, click **Authorize**, paste your `access_token`, execute `GET /protected/profile`, save the screenshot as `swagger-auth.png` in the repo root, and replace this placeholder:
+>
+> `![Swagger UI Bearer Auth](swagger-auth.png)`
 
 ---
 
-## PostgreSQL & Persistence Verification (A3)
+## Security & Stretch Notes (A4)
 
-### Inspecting Postgres Inside the Container
+- **Never Roll Your Own Auth:** Passwords are never stored or hashed on this server—`auth.py` forwards credentials directly to Supabase Auth (`sign_up`, `sign_in_with_password`) and verifies incoming JWTs via `supabase.auth.get_user(token)`.
+- **`401` vs `403` (`GET /protected/admin`):** `401 Unauthorized` means *"I don't know who you are"* (missing, malformed, or invalid/expired token), while `403 Forbidden` means *"I verified who you are, and you still don't have permission"* (authenticated non-admin calling `/protected/admin`).
+- **Why Access Tokens Are Short-Lived (`POST /auth/refresh`):** Because stateless JWTs stay valid until expiration unless checked remotely, keeping access tokens short-lived limits the blast radius of a leaked token while refresh tokens smoothly mint new access tokens.
+- **Why Brute-Force Rate Limiting Lives on `POST /auth/login`:** Limiting failed login attempts per client (`429 Too Many Requests` after 5 failures in 60s) blocks automated password-guessing attacks before they can hammer the Identity Provider.
+- **What's Inside a JWT (`jwt.io`) & Logout Caveat:** A JWT's header and payload are Base64URL-encoded—anyone holding the token can decode and read claims like `sub`, `email`, and `exp`, so secrets must never be placed inside a JWT. Signing out (`POST /auth/logout`) revokes the session on Supabase's server, which is why `supabase.auth.get_user(token)` (a live check) catches revoked sessions whereas purely offline signature checks cannot.
+
+---
+
+## Previous Assignment History (A1–A3)
+
+### A3 PostgreSQL Screenshot
 ```bash
 docker compose exec db psql -U postgres -d tasks -c "\dt" -c "SELECT * FROM tasks;"
 ```
-
-### PostgreSQL Database Screenshot
 ![PostgreSQL tasks table](postgres-db.png)
 
----
-
-## Engineering Notes & Stretch Reflections (A3)
-
-- **Same API Across Three Storage Engines:** Keeping the exact same endpoints, status codes (`200`, `201`, `204`, `400`, `404`), and response shapes across in-memory Python lists (A1), SQLite (A2), and PostgreSQL (A3) proves that storage is just an implementation detail—only [`database.py`](database.py) changed while route handlers in [`main.py`](main.py) remained stable (which A15 Layered Architecture formalizes cleanly).
-- **Database Health Check (`GET /health`):** Runs `SELECT 1` against PostgreSQL and returns `200 {"status": "ok", "db": "ok"}` or `503`. A load balancer polls this endpoint and automatically stops routing user traffic to an API instance whose database connection is down.
-- **Why Volumes Exist:** Without a named volume (`taskdata:/var/lib/postgresql/data`), deleting or recreating the `db` container wipes PostgreSQL's writable container layer and loses every row; mounting a volume stores database files outside the container lifecycle so data survives `docker compose down` and `up`.
-- **Multi-stage [`Dockerfile`](Dockerfile):** Uses a `python:3.12-slim` builder stage to install dependencies into `/opt/venv` and copies only `/opt/venv` plus [`main.py`](main.py) and [`database.py`](database.py) into a non-root runtime stage.
-
----
-
-## A3 AI Rematch (AI vs Me — Containerized PostgreSQL)
-
-Quarantined AI-generated stack files live in [`ai-version/`](ai-version/) (`main_ai_postgres.py`, `Dockerfile.ai`, `compose.ai.yaml`, and v2 rematch `main_ai_postgres_v2.py` + `compose.ai.v2.yaml`), while the hand-built stack ([`main.py`](main.py), [`database.py`](database.py), [`Dockerfile`](Dockerfile), [`compose.yaml`](compose.yaml)) stays untouched.
-
-- **Initial Prompt Used (v1):**
-  > "Containerize my FastAPI task CRUD API with PostgreSQL using psycopg and Docker Compose. Read DATABASE_URL from .env, create the tasks table (id, title, done) if missing, seed 3 tasks only if the table is empty, implement GET /tasks, GET /tasks/{id}, POST /tasks, PUT /tasks/{id}, and DELETE /tasks/{id} using parameterized queries, return 400 on empty title and 404 on unknown id, and store Postgres data in a named volume."
-- **Concrete Findings (`git diff --no-index` against [`compose.yaml`](compose.yaml), [`Dockerfile`](Dockerfile), and [`database.py`](database.py)):**
-  1. **What AI did better:** Kept `ai-version/main_ai_postgres.py` compact (~105 lines) with `RETURNING id, title, done` on inserts/updates and parameterized `%s` queries throughout.
-  2. **What AI got wrong or quietly ignored:** `ai-version/compose.ai.yaml` hardcoded `POSTGRES_PASSWORD: dev` and `DATABASE_URL` instead of reading from `.env`, used `depends_on: [db]` without a `pg_isready` healthcheck (causing `init_db()` at import time to crash when Postgres boots slowly), and `ai-version/Dockerfile.ai` ran as `root` in a single-stage image.
-  3. **What the prompt forgot to specify (and AI silently decided):** The prompt didn't specify FastAPI `lifespan`, `RequestValidationError` -> `400` handling, `/health` (`SELECT 1`), `/stats`, `?done=`/`?search=` filters, or separating storage into [`database.py`](database.py), so AI returned `422` on `{}` payloads and omitted `/health`, `/stats`, and query filtering.
-- **Rematch (v2):** Updating the prompt to specify `.env` variable interpolation, `pg_isready` `service_healthy` dependency, `lifespan` + retry loop, `RequestValidationError` -> `400`, `/health` `SELECT 1`, and `/stats` produced [`ai-version/compose.ai.v2.yaml`](ai-version/compose.ai.v2.yaml) and [`ai-version/main_ai_postgres_v2.py`](ai-version/main_ai_postgres_v2.py) matching the hand-built stack's resilience.
-
----
-
-## Previous Assignment History (A1 & A2)
+### A3 AI Rematch (AI vs Me — Containerized PostgreSQL)
+Quarantined AI stack files live in [`ai-version/`](ai-version/) (`main_ai_postgres.py`, `Dockerfile.ai`, `compose.ai.yaml`, `main_ai_postgres_v2.py`, `compose.ai.v2.yaml`).
+- **What AI got right:** Clean `RETURNING id, title, done` queries with `%s` placeholders.
+- **What AI missed:** Hardcoded `POSTGRES_PASSWORD: dev` in `compose.ai.yaml`, skipped `pg_isready` healthchecks, ran as `root`, and returned `422` on `{}` bodies (fixed in v2).
 
 ### A2 Persistence & DB Browser Screenshot
 Executed SQL queries directly against SQLite `tasks.db` (see [`queries.sql`](queries.sql)):
-```sql
-SELECT * FROM tasks WHERE done = 1;
-```
 ![DB Browser tasks.db](db-browser.png)
 
-### A1 Mortality Experiment Observation
-In A1, restarting the server wiped created/updated tasks because data lived strictly in volatile RAM. Moving to SQLite (A2) and then containerized PostgreSQL with a Docker volume (A3) gives true persistence across restarts.
-
-### A2 AI Rematch (AI vs Me — SQLite Migration)
-Quarantined AI implementations live in [`ai-version/main_ai_sqlite.py`](ai-version/main_ai_sqlite.py) (v1) and [`ai-version/main_ai_sqlite_v2.py`](ai-version/main_ai_sqlite_v2.py) (v2).
-- **What AI did better:** Clean parameterized `?` placeholders and `bool(r["done"])` conversion.
-- **What AI missed:** `POST {}` returned `422` instead of `400`, `PUT {}` returned `200` instead of `400`, and `/stats` was omitted (`404`).
-- **Rematch (v2):** Adding `lifespan`, context-managed connection rollback/close, `RequestValidationError` -> `400`, and `/stats` fixed all mismatches.
-
-### A1 AI Rematch (In-Memory) & Screenshots
-- **What AI missed:** Used `200 OK` on `DELETE` instead of `204 No Content`, skipped `.strip()` whitespace checks, and defaulted to UUID strings instead of integer IDs.
+### A1–A2 AI Rematch & Screenshots
+- **A2 AI Rematch:** Fixed `422` -> `400`, `lifespan` DB init, and `/stats` in [`ai-version/main_ai_sqlite_v2.py`](ai-version/main_ai_sqlite_v2.py).
+- **A1 AI Rematch:** Fixed `200` -> `204` on `DELETE`, `.strip()` validation, and integer IDs vs UUIDs.
 
 ![Swagger UI Endpoints](image.png)
 ![Swagger UI Schemas](image-1.png)
