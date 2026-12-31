@@ -5,12 +5,20 @@ Authenticated CRUD & Auth API with FastAPI, PostgreSQL & Supabase Auth
 
 from contextlib import asynccontextmanager
 from typing import Optional
-from fastapi import FastAPI, HTTPException, Request, Response, status, Query
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, status, Query
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from auth import AuthServiceError, init_supabase, login_user, signup_user, verify_access_token
+from auth import (
+    AuthContext,
+    AuthServiceError,
+    get_current_user,
+    init_supabase,
+    login_user,
+    logout_user,
+    signup_user,
+)
 from database import (
     check_db_health,
     create_task as db_create_task,
@@ -83,8 +91,10 @@ def get_root():
         "endpoints": [
             "/auth/signup",
             "/auth/login",
+            "/auth/logout",
             "/public/info",
             "/protected/profile",
+            "/protected/dashboard",
             "/tasks",
             "/health",
             "/stats",
@@ -119,6 +129,13 @@ def auth_login(credentials: AuthCredentials):
     return login_user(email, password)
 
 
+@app.post("/auth/logout", status_code=status.HTTP_204_NO_CONTENT, summary="Log Out", tags=["Auth"])
+def auth_logout(auth_ctx: AuthContext = Depends(get_current_user)):
+    """Revokes the authenticated user's Supabase session."""
+    logout_user(auth_ctx.token)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @app.get("/public/info", summary="Public Info", tags=["Public"])
 def get_public_info():
     """Publicly accessible endpoint requiring no authentication."""
@@ -126,18 +143,18 @@ def get_public_info():
 
 
 @app.get("/protected/profile", summary="Get Protected Profile", tags=["Protected"])
-def get_protected_profile(request: Request):
-    """Extracts and verifies a Bearer JWT with Supabase before returning user metadata."""
-    auth_header = request.headers.get("Authorization", "")
-    parts = auth_header.split(" ", 1)
-    if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1].strip():
-        raise AuthServiceError(
-            status.HTTP_401_UNAUTHORIZED,
-            "Access token required",
-        )
-    token = parts[1].strip()
-    user = verify_access_token(token)
-    return {"user": user}
+def get_protected_profile(auth_ctx: AuthContext = Depends(get_current_user)):
+    """Returns verified user metadata using the reusable auth dependency."""
+    return {"user": auth_ctx.user}
+
+
+@app.get("/protected/dashboard", summary="Get Protected Dashboard", tags=["Protected"])
+def get_protected_dashboard(auth_ctx: AuthContext = Depends(get_current_user)):
+    """Second protected endpoint guarded by the same reusable auth dependency."""
+    return {
+        "message": f"Welcome to your dashboard, {auth_ctx.user.get('email')}!",
+        "user": auth_ctx.user,
+    }
 
 @app.get("/health", summary="Health Check", tags=["Meta"])
 def get_health():

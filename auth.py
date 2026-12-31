@@ -2,13 +2,14 @@
 Supabase Auth client initialization and authentication helpers (Week 2 / Assignment A4).
 """
 
+from dataclasses import dataclass
 from datetime import datetime
 import logging
 import os
 from typing import Any, Dict, Optional
 
 from dotenv import load_dotenv
-from fastapi import status
+from fastapi import Request, status
 from supabase import Client, ClientOptions, create_client
 from supabase_auth.errors import AuthApiError, AuthError
 
@@ -155,3 +156,40 @@ def verify_access_token(token: str) -> Dict[str, Any]:
         )
 
     return serialize_user(user)
+
+
+@dataclass(frozen=True)
+class AuthContext:
+    """Verified user metadata and bearer token injected into protected routes."""
+
+    user: Dict[str, Any]
+    token: str
+
+
+def extract_bearer_token(auth_header: Optional[str]) -> str:
+    """Extracts the token string from an Authorization: Bearer <token> header."""
+    if not auth_header:
+        raise AuthServiceError(status.HTTP_401_UNAUTHORIZED, "Access token required")
+    parts = auth_header.split(" ", 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1].strip():
+        raise AuthServiceError(status.HTTP_401_UNAUTHORIZED, "Access token required")
+    return parts[1].strip()
+
+
+def get_current_user(request: Request) -> AuthContext:
+    """Reusable FastAPI dependency that extracts and verifies the caller's Bearer JWT."""
+    token = extract_bearer_token(request.headers.get("Authorization"))
+    user = verify_access_token(token)
+    return AuthContext(user=user, token=token)
+
+
+def logout_user(token: str) -> None:
+    """Ends the user's Supabase Auth session using their verified access token."""
+    client = get_supabase_client()
+    try:
+        client.auth.admin.sign_out(token, "global")
+    except (AuthApiError, AuthError) as exc:
+        raise AuthServiceError(
+            status.HTTP_401_UNAUTHORIZED,
+            "Invalid or expired token",
+        ) from exc
