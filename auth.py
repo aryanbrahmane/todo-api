@@ -2,14 +2,17 @@
 Supabase Auth client initialization and authentication helpers (Week 2 / Assignment A4).
 """
 
+from collections import defaultdict, deque
 from dataclasses import dataclass
 from datetime import datetime
 import logging
 import os
-from typing import Any, Dict, Optional
+from threading import Lock
+import time
+from typing import Any, Deque, Dict, Optional
 
 from dotenv import load_dotenv
-from fastapi import Security, status
+from fastapi import Depends, Security, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from supabase import Client, ClientOptions, create_client
 from supabase_auth.errors import AuthApiError, AuthError
@@ -190,6 +193,73 @@ def get_current_user(
     return AuthContext(user=user, token=token)
 
 
+class LoginRateLimiter:
+    """In-memory sliding-window rate limiter for failed login attempts per client."""
+
+    def __init__(self, max_attempts: int = 5, window_seconds: int = 60) -> None:
+        self.max_attempts = max_attempts
+        self.window_seconds = window_seconds
+        self._attempts: Dict[str, Deque[float]] = defaultdict(deque)
+        self._lock = Lock()
+
+    def _prune(self, key: str, now: float) -> Deque[float]:
+        bucket = self._attempts[key]
+        cutoff = now - self.window_seconds
+        while bucket and bucket[0] <= cutoff:
+            bucket.popleft()
+        return bucket
+
+    def check(self, key: str) -> None:
+        """Raises 429 if the client has exceeded failed login attempts inside the window."""
+        now = time.monotonic()
+        with self._lock:
+            bucket = self._prune(key, now)
+            if len(bucket) >= self.max_attempts:
+                raise AuthServiceError(
+                    status.HTTP_429_TOO_MANY_REQUESTS,
+                    "Too many failed login attempts. Try again later.",
+                )
+
+    def record_failure(self, key: str) -> None:
+        now = time.monotonic()
+        with self._lock:
+            bucket = self._prune(key, now)
+            bucket.append(now)
+
+    def reset(self, key: str) -> None:
+        with self._lock:
+            self._attempts.pop(key, None)
+
+
+login_rate_limiter = LoginRateLimiter()
+
+
+def refresh_user_session(refresh_token: str) -> Dict[str, Any]:
+    """Exchanges a Supabase refresh token for a fresh access token + refresh token."""
+    client = get_supabase_client()
+    try:
+        response = client.auth.refresh_session(refresh_token)
+    except (AuthApiError, AuthError) as exc:
+        raise AuthServiceError(
+            status.HTTP_401_UNAUTHORIZED,
+            "Invalid or expired refresh token",
+        ) from exc
+
+    if response.session is None or not getattr(response.session, "access_token", None):
+        raise AuthServiceError(
+            status.HTTP_401_UNAUTHORIZED,
+            "Invalid or expired refresh token",
+        )
+
+    return {
+        "access_token": response.session.access_token,
+        "refresh_token": response.session.refresh_token,
+        "token_type": getattr(response.session, "token_type", None) or "bearer",
+        "expires_in": getattr(response.session, "expires_in", None),
+        "user": serialize_user(response.user),
+    }
+
+
 def logout_user(token: str) -> None:
     """Ends the user's Supabase Auth session using their verified access token."""
     client = get_supabase_client()
@@ -200,3 +270,17 @@ def logout_user(token: str) -> None:
             status.HTTP_401_UNAUTHORIZED,
             "Invalid or expired token",
         ) from exc
+
+
+def require_admin(auth_ctx: AuthContext = Depends(get_current_user)) -> AuthContext:
+    """Authorization guard: verifies the authenticated user has admin privileges (403 otherwise)."""
+    app_meta = auth_ctx.user.get("app_metadata") or {}
+    admin_email = os.getenv("ADMIN_EMAIL", "").strip().lower()
+    user_email = (auth_ctx.user.get("email") or "").strip().lower()
+    is_admin = app_meta.get("role") == "admin" or (bool(admin_email) and user_email == admin_email)
+    if not is_admin:
+        raise AuthServiceError(
+            status.HTTP_403_FORBIDDEN,
+            "Forbidden: admin access required",
+        )
+    return auth_ctx

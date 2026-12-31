@@ -15,8 +15,11 @@ from auth import (
     AuthServiceError,
     get_current_user,
     init_supabase,
+    login_rate_limiter,
     login_user,
     logout_user,
+    refresh_user_session,
+    require_admin,
     signup_user,
 )
 from database import (
@@ -74,6 +77,9 @@ class AuthCredentials(BaseModel):
     email: Optional[str] = Field(None, description="User email address.")
     password: Optional[str] = Field(None, description="User password.")
 
+class RefreshTokenRequest(BaseModel):
+    refresh_token: Optional[str] = Field(None, description="Supabase refresh token.")
+
 class TaskCreate(BaseModel):
     title: str = Field(..., description="The title of the task. Cannot be empty or whitespace.")
 
@@ -91,10 +97,12 @@ def get_root():
         "endpoints": [
             "/auth/signup",
             "/auth/login",
+            "/auth/refresh",
             "/auth/logout",
             "/public/info",
             "/protected/profile",
             "/protected/dashboard",
+            "/protected/admin",
             "/tasks",
             "/health",
             "/stats",
@@ -117,7 +125,7 @@ def auth_signup(credentials: AuthCredentials):
 
 
 @app.post("/auth/login", summary="Log In", tags=["Auth"])
-def auth_login(credentials: AuthCredentials):
+def auth_login(credentials: AuthCredentials, request: Request):
     """Authenticates a user via Supabase Auth and returns a JWT access token."""
     email = (credentials.email or "").strip()
     password = credentials.password or ""
@@ -126,7 +134,30 @@ def auth_login(credentials: AuthCredentials):
             status.HTTP_400_BAD_REQUEST,
             "Email and password are required",
         )
-    return login_user(email, password)
+
+    client_ip = request.client.host if request.client else "unknown"
+    login_rate_limiter.check(client_ip)
+    try:
+        tokens = login_user(email, password)
+    except AuthServiceError as exc:
+        if exc.status_code == status.HTTP_401_UNAUTHORIZED:
+            login_rate_limiter.record_failure(client_ip)
+        raise
+
+    login_rate_limiter.reset(client_ip)
+    return tokens
+
+
+@app.post("/auth/refresh", summary="Refresh Access Token", tags=["Auth"])
+def auth_refresh(payload: RefreshTokenRequest):
+    """Exchanges a Supabase refresh token for a fresh access token."""
+    refresh_token = (payload.refresh_token or "").strip()
+    if not refresh_token:
+        raise AuthServiceError(
+            status.HTTP_400_BAD_REQUEST,
+            "Refresh token is required",
+        )
+    return refresh_user_session(refresh_token)
 
 
 @app.post("/auth/logout", status_code=status.HTTP_204_NO_CONTENT, summary="Log Out", tags=["Auth"])
@@ -153,6 +184,15 @@ def get_protected_dashboard(auth_ctx: AuthContext = Depends(get_current_user)):
     """Second protected endpoint guarded by the same reusable auth dependency."""
     return {
         "message": f"Welcome to your dashboard, {auth_ctx.user.get('email')}!",
+        "user": auth_ctx.user,
+    }
+
+
+@app.get("/protected/admin", summary="Admin Only Area", tags=["Protected"])
+def get_protected_admin(auth_ctx: AuthContext = Depends(require_admin)):
+    """Demonstrates 403 Forbidden for authenticated non-admin users."""
+    return {
+        "message": "Welcome, admin.",
         "user": auth_ctx.user,
     }
 
