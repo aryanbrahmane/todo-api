@@ -9,7 +9,8 @@ import os
 from typing import Any, Dict, Optional
 
 from dotenv import load_dotenv
-from fastapi import Request, status
+from fastapi import Security, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from supabase import Client, ClientOptions, create_client
 from supabase_auth.errors import AuthApiError, AuthError
 
@@ -166,19 +167,25 @@ class AuthContext:
     token: str
 
 
-def extract_bearer_token(auth_header: Optional[str]) -> str:
-    """Extracts the token string from an Authorization: Bearer <token> header."""
-    if not auth_header:
-        raise AuthServiceError(status.HTTP_401_UNAUTHORIZED, "Access token required")
-    parts = auth_header.split(" ", 1)
-    if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1].strip():
-        raise AuthServiceError(status.HTTP_401_UNAUTHORIZED, "Access token required")
-    return parts[1].strip()
+bearer_scheme = HTTPBearer(
+    scheme_name="HTTPBearer",
+    bearerFormat="JWT",
+    description="Paste the access_token returned by POST /auth/login.",
+    auto_error=False,
+)
 
 
-def get_current_user(request: Request) -> AuthContext:
+def get_current_user(
+    credentials: Optional[HTTPAuthorizationCredentials] = Security(bearer_scheme),
+) -> AuthContext:
     """Reusable FastAPI dependency that extracts and verifies the caller's Bearer JWT."""
-    token = extract_bearer_token(request.headers.get("Authorization"))
+    if (
+        credentials is None
+        or credentials.scheme.lower() != "bearer"
+        or not credentials.credentials.strip()
+    ):
+        raise AuthServiceError(status.HTTP_401_UNAUTHORIZED, "Access token required")
+    token = credentials.credentials.strip()
     user = verify_access_token(token)
     return AuthContext(user=user, token=token)
 
