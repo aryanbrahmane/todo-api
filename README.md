@@ -111,6 +111,20 @@ curl -i http://localhost:8000/protected/profile \
 
 ---
 
+## A4 AI Rematch (AI vs Me — Supabase Auth & Protected Routes)
+
+Quarantined AI-generated auth APIs live in [`ai-version/main_ai_auth.py`](ai-version/main_ai_auth.py) (v1) and [`ai-version/main_ai_auth_v2.py`](ai-version/main_ai_auth_v2.py) (v2), while the hand-built stack ([`auth.py`](auth.py), [`main.py`](main.py)) stays untouched.
+
+- **Initial Prompt Used (v1):**
+  > "Build a Python FastAPI server using Supabase Auth (supabase SDK) with .env config for SUPABASE_URL and SUPABASE_KEY. Implement POST /auth/signup (201), POST /auth/login (200), POST /auth/logout (204), GET /public/info (200), and GET /protected/profile (200) protected by a reusable Bearer token verification dependency returning 401 on missing or invalid tokens, with Swagger UI Bearer auth enabled."
+- **Concrete Findings (`git diff --no-index auth.py ai-version/main_ai_auth.py` & live TestClient checks):**
+  1. **Token extraction & empty-token bug:** `v1` used `Header(None)` + `authorization.startswith("Bearer ")` without stripping or checking `if not token`, and trusted `res.user` without checking `if not res or not res.user`. Sending `"Authorization: Bearer "` extracted `""` and skipped the missing-token `401` guard.
+  2. **Missing Swagger padlock & `422` instead of `400`:** Because `v1` used `Header(None)` instead of FastAPI's `HTTPBearer`, `/openapi.json` had `securitySchemes: []` (no **Authorize** button in `/docs`), and `POST /auth/signup` with `{}` returned `422` instead of `400`.
+  3. **Shared session / logout flaw & missing `ClientOptions`:** `v1` initialized `create_client()` with default `persist_session=True` (unsafe across concurrent users on a backend server) and called `supabase.auth.sign_out()` without passing the caller's verified JWT (`admin.sign_out(token)`). It also omitted `GET /protected/dashboard`, `/auth/refresh`, `/protected/admin`, and login rate limiting because the prompt didn't name them.
+- **Rematch (v2):** Updating the prompt to specify `ClientOptions(persist_session=False)`, `HTTPBearer(auto_error=False)`, `RequestValidationError` -> `400`, explicit empty-token + `res.user` checks, `admin.sign_out(token)`, and `GET /protected/dashboard` produced [`ai-version/main_ai_auth_v2.py`](ai-version/main_ai_auth_v2.py), which passed `400` on `{}`, `401` on `"Bearer "`, and exposed `HTTPBearer` in `/openapi.json`.
+
+---
+
 ## Previous Assignment History (A1–A3)
 
 ### A3 PostgreSQL Screenshot
